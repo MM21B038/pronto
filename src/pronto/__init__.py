@@ -4,7 +4,7 @@ main runner
 
 import asyncio
 from fastmcp import FastMCP
-from .pronto import register_init_pronto_tool
+from .pronto import register_init_and_unlink_pronto_tool
 from .task.mcp import task_mcp
 from .notes.mcp import notes_mcp
 
@@ -14,7 +14,7 @@ async def _run() -> None:
     Async server setup and runner
     """
     mcp = FastMCP("pronto")
-    await register_init_pronto_tool(mcp)
+    await register_init_and_unlink_pronto_tool(mcp)
     await task_mcp(mcp)
     await notes_mcp(mcp)
     await mcp.run_async(transport="http", host="0.0.0.0", port=2343)

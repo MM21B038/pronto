@@ -27,6 +27,8 @@ async def register_remove_notes_tool(mcp: FastMCP) -> None:
             return note_index
 
         note = notes.notes.pop(note_index)
+        await notes.save()
+
         return {
             "status": "success",
             "message": "deleted note successfully",

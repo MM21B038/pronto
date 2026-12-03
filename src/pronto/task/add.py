@@ -51,10 +51,10 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
             return task
-        
+
         if isinstance(todo, str):
             todo = [todo]
-        task.todo.extend([Todo(content=t) for t in todo])
+        task.todo.extend([Todo(value=t) for t in todo])
         await task.save()
 
         return {

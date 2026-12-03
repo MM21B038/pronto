@@ -26,7 +26,7 @@ async def register_add_notes_tool(mcp: FastMCP) -> None:
         if isinstance(note, Note):
             note = [note]
         notes.notes.extend(note)
-        notes.save()
+        await notes.save()
 
         return {
             "status": "success",

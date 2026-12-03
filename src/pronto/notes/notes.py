@@ -75,7 +75,7 @@ class NotesFile(BaseModel):
             "notes": [],
         }
 
-        (NOTES_DIR / (pronto_id + EXT)).write_text(post, encoding="utf-8")
+        (NOTES_DIR / (pronto_id + EXT)).write_text(json.dumps(post, ensure_ascii=False, indent=4), encoding="utf-8")
 
     @classmethod
     async def unlink(cls, pronto_id: str):

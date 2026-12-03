@@ -34,7 +34,7 @@ async def register_update_notes_tool(mcp: FastMCP) -> None:
 
         notes.notes[note_index].title = title if title is not None else notes.notes[note_index].title
         notes.notes[note_index].content = content if content is not None else notes.notes[note_index].content
-        notes.save()
+        await notes.save()
 
         return {
             "status": "success",

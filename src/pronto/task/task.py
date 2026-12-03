@@ -127,10 +127,10 @@ class TaskFile(BaseModel):
             "tags": tags or [],
             "plan": None,
             "todo": [],
-            "report": Report().model_dump_json(indent=4),
+            "report": Report().model_dump(),
         }
 
-        (TASK_DIR / (pronto_id + EXT)).write_text(post, encoding="utf-8")
+        (TASK_DIR / (pronto_id + EXT)).write_text(json.dumps(post, ensure_ascii=False, indent=4), encoding="utf-8")
 
     @classmethod
     async def unlink(cls, pronto_id: str):
