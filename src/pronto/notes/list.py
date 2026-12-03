@@ -5,7 +5,7 @@ list_* MCP tools for notes operations.
 from typing import List, Union
 from pydantic import BaseModel, Field
 from fastmcp import FastMCP
-from .notes import Notes, Note
+from .notes import NotesFile, Error, Note
 
 class SearchFilter(BaseModel):
     """
@@ -56,20 +56,23 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
     """
 
     @mcp.tool()
-    async def list_note(
-        proto_id: str,
+    async def list_notes(
+        pronto_id: str,
         option: Union[PaginationFilter, LastN] = Field(..., description="Choose Filter")
     ):
         """
         Add single or multiple notes in your notes
         """
-        notes = Notes(proto_id)
-        if not notes.exists():
-            return f"Task with ID {proto_id} does not exist."
-        await notes.load()
-        if len(notes.notes.notes) == 0:
-            return "Notes are empty"
-        note, total = await option.apply(notes.notes.notes)
+        notes = await NotesFile.from_config(pronto_id)
+        if isinstance(notes, Error):
+            return notes
+
+        if len(notes.notes) == 0:
+            return Error(
+                message="Notes are empty"
+            )
+        
+        note, total = await option.apply(notes.notes)
         return {
             "status": "success",
             "notes": note,
@@ -77,16 +80,16 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def list_note_titles(
-        proto_id: str
+    async def list_notes_title(
+        pronto_id: str
     ):
         """
         list only note_key and title
         """
-        notes = Notes(proto_id)
-        if not notes.exists():
-            return f"Task with ID {proto_id} does not exist."
-        await notes.load()
+        notes = await NotesFile.from_config(pronto_id)
+        if isinstance(notes, Error):
+            return notes
+        
         return {
             "status": "success",
             "data": [
@@ -94,6 +97,6 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
                     "note_key": n.note_key,
                     "title": n.title,
                 }
-                for n in notes.notes.notes
+                for n in notes.notes
             ]
         }

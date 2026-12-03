@@ -1,5 +1,5 @@
 """
-init_* MCP tools for task operations.
+init_* and unlink_* MCP tools for task operations.
 """
 
 import secrets
@@ -16,9 +16,9 @@ async def _generate_unique_id():
     alphabet = string.ascii_letters + string.digits
     return f"pronto_{''.join(secrets.choice(string.digits) for _ in range(4))}_{''.join(secrets.choice(alphabet) for _ in range(6))}"
 
-async def register_init_pronto_tool(mcp: FastMCP) -> None:
+async def register_init_and_unlink_pronto_tool(mcp: FastMCP) -> None:
     """
-    Register the init pronto tool with the FastMCP instance.
+    Register the init and unlink pronto tool with the FastMCP instance.
     """
 
     @mcp.tool()
@@ -28,22 +28,41 @@ async def register_init_pronto_tool(mcp: FastMCP) -> None:
         tags: Optional[List[str]] = None,
     ):
         """
-        Initialize pronto before to get `proto_id` and creation of task, notes and tables.
-        Returns the unique ID `proto_id` with `pronto_` as prefix.
+        Initialize pronto before to get `pronto_id` to use task, notes and tables.
+        Returns the unique ID `pronto_id` with `pronto_` as prefix.
         Use the generated unique ID for all task, notes and table tools to use.
-        Initializing again will provide new `proto_id`, 
-        you can use all created or provided `proto_id` as a independent system.
+        Reinitializing will provide new `pronto_id`, 
+        you can use all created or provided pronto `pronto_id` as a independent system.
         """
-        proto_id = await _generate_unique_id()
+        pronto_id = await _generate_unique_id()
         await TaskFile.init(
-            proto_id=proto_id,
+            pronto_id=pronto_id,
             title=title,
             description=description,
             tags=tags,
         )
         await NotesFile.init(
-            proto_id=proto_id,
+            pronto_id=pronto_id,
             title=title,
             description=description,
             tags=tags,
         )
+        return {
+            "status": "success",
+            "message": "initialized the pronto successfully",
+            "pronto_id": pronto_id
+        }
+
+    @mcp.tool()
+    async def unlink(pronto_id: str):
+        """
+        Unlink the pronto, deletes all data including task, notes, and table.
+        deletes everything associated with the provided pronto_id.
+        """
+        await TaskFile.unlink(pronto_id=pronto_id)
+        await NotesFile.unlink(pronto_id=pronto_id)
+        return {
+            "status": "success",
+            "message": "unlink the pronto successfully",
+            "pronto_id": pronto_id
+        }

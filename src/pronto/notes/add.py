@@ -4,7 +4,7 @@ add_* MCP tools for notes operations.
 
 from typing import List, Union
 from fastmcp import FastMCP
-from .notes import Notes, Note
+from .notes import NotesFile, Note, Error
 
 async def register_add_notes_tool(mcp: FastMCP) -> None:
     """
@@ -13,19 +13,19 @@ async def register_add_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_note(
-        proto_id: str,
+        pronto_id: str,
         note: Union[Note, List[Note]],
     ):
         """
         Add single or multiple notes in your notes
         """
-        notes = Notes(proto_id)
-        if not notes.exists():
-            return f"Task with ID {proto_id} does not exist."
-        await notes.load()
-        if isinstance(note, str):
+        notes = await NotesFile.from_config(pronto_id)
+        if isinstance(notes, Error):
+            return notes
+
+        if isinstance(note, Note):
             note = [note]
-        notes.notes.notes.extend(note)
+        notes.notes.extend(note)
         notes.save()
 
         return {

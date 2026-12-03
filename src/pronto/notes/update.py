@@ -5,7 +5,7 @@ update_* MCP tools for notes operations.
 from typing import Optional
 from fastmcp import FastMCP
 from fastmcp.types import Textarea
-from .notes import Notes
+from .notes import NotesFile, Error
 
 async def register_update_notes_tool(mcp: FastMCP) -> None:
     """
@@ -14,7 +14,7 @@ async def register_update_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def update_note(
-        proto_id: str,
+        pronto_id: str,
         note_key: str,
         title: Optional[str] = None,
         content: Optional[Textarea] = None,
@@ -24,24 +24,20 @@ async def register_update_notes_tool(mcp: FastMCP) -> None:
         for any of the fields, if not provided, the existing value will be kept.
         so, provide only the fields you want to update.
         """
-        notes = Notes(proto_id)
-        if not notes.exists():
-            return f"Task with ID {proto_id} does not exist."
-        await notes.load()
-        if len(notes.notes.notes) == 0:
-            return "Notes are empty"
-        note = None
-        for n in notes.notes.notes:
-            if n.note_key == note_key:
-                n.title = title if title is not None else n.title
-                n.content = content if content is not None else n.content
-                note = n
-                break
+        notes = await NotesFile.from_config(pronto_id)
+        if isinstance(notes, Error):
+            return notes
 
-        if note is None:
-            return f"note with {note_key} does not exist in notes"
+        note_index = await notes.find_note_index(note_key=note_key)
+        if isinstance(note_index, Error):
+            return note_index
+
+        notes.notes[note_index].title = title if title is not None else notes.notes[note_index].title
+        notes.notes[note_index].content = content if content is not None else notes.notes[note_index].content
+        notes.save()
+
         return {
             "status": "success",
             "message": "note updated successfully",
-            "note": note,
+            "note": notes.notes[note_index],
         }

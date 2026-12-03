@@ -20,12 +20,19 @@ def _generate_unique_id():
     alphabet = string.ascii_letters + string.digits
     return f"note_{''.join(secrets.choice(alphabet) for _ in range(6))}"
 
-class Note:
+class Error(BaseModel):
+    """
+    Not Exist Error
+    """
+    status: str = "failed"
+    message: str
+
+class Note(BaseModel):
     """
     Notes Note
     """
     model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
-    note_key: str = Field(default_factory=lambda: _generate_unique_id)
+    note_key: str = Field(default_factory=_generate_unique_id)
     title: str
     content: Textarea
 
@@ -33,25 +40,25 @@ class NotesFile(BaseModel):
     """
     Notes File
     """
-    proto_id: str
+    pronto_id: str
     title: str
     description: str
-    tags: Optional[List[str]] = Field(default=[], description="List of tags for the task")
-    notes: List[Note] = Field(default=[], description="List of note")
+    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for the task")
+    notes: List[Note] = Field(default_factory=list, description="List of note")
 
     @classmethod
-    async def from_file(cls, proto_id: str):
+    async def from_file(cls, pronto_id: str):
         """
         Load the task from the corresponding JSON file.
         """
-        with open(NOTES_DIR / (proto_id + EXT), "r", encoding="utf-8") as f:
+        with open(NOTES_DIR / (pronto_id + EXT), "r", encoding="utf-8") as f:
             data = json.load(f)
             return NotesFile(**data)
 
     @classmethod
     async def init(
         cls,
-        proto_id: str,
+        pronto_id: str,
         title: str,
         description: str,
         tags: Optional[List[str]] = None
@@ -59,45 +66,60 @@ class NotesFile(BaseModel):
         """
         init file
         """
-        notes_file_path = (NOTES_DIR / (proto_id + EXT)).touch(exist_ok=True)
+        (NOTES_DIR / (pronto_id + EXT)).touch(exist_ok=True)
         post = {
-            "proto_id": proto_id,
+            "pronto_id": pronto_id,
             "title": title,
             "description": description,
             "tags": tags or [],
             "notes": [],
         }
 
-        with open(notes_file_path, "w", encoding="utf-8") as f:
-            json.dump(post, f, ensure_ascii=False, indent=4)
+        (NOTES_DIR / (pronto_id + EXT)).write_text(post, encoding="utf-8")
 
-class Notes:
-    """
-    Task class for Pronto.
-    """
+    @classmethod
+    async def unlink(cls, pronto_id: str):
+        """
+        unlink task file
+        """
+        path = NOTES_DIR / (pronto_id + EXT)
+        if path.exists():
+            path.unlink()
 
-    def __init__(self, proto_id: str):
-        self.proto_id = proto_id
-        self.notes_file_path = NOTES_DIR / (proto_id + EXT)
-        self.notes: Optional[NotesFile] = None
-
-    def exists(self) -> bool:
+    @classmethod
+    async def from_config(cls, pronto_id):
         """
-        Check if the notes file exists.
+        Loading from config
         """
-        return self.notes_file_path.exists()
-
-    async def load(self):
-        """
-        Load the notes from the corresponding json file.
-        """
-        self.notes = await NotesFile.from_file(self.proto_id)
+        if (NOTES_DIR / (pronto_id + EXT)).exists():
+            with open(NOTES_DIR / (pronto_id + EXT), "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return cls(**data)
+        return Error(
+            message=(
+                f"`{pronto_id}` pronto_id does not exist,"
+                "please recheck and provide correct id"
+                "or init_pronto first If not."
+            )
+        )
 
     async def save(self):
         """
-        Save the notes to the corresponding JSON file.
+        Save the task to the corresponding JSON file.
         """
-        if self.notes is None:
-            raise ValueError("Notes is not loaded.")
-        with open(self.notes_file_path, "w", encoding="utf-8") as f:
-            json.dump(self.notes.model_dump(), f, ensure_ascii=False, indent=4)
+        (NOTES_DIR / (self.pronto_id + EXT)).write_text(self.model_dump_json(indent=4), encoding="utf-8")
+
+    async def find_note_index(self, note_key: str):
+        """
+        find section index using section_key
+        """
+        for idx, note in enumerate(self.notes):
+            if note.note_key == note_key:
+                return idx
+        return Error(
+            message=(
+                f"Note with note_key `{note_key}` does not exist."
+                "Please recheck note_key and should be"
+                "associated with correct `pronto_id`."
+            )
+        )
