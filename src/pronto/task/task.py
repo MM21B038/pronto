@@ -103,7 +103,7 @@ class TaskFile(BaseModel):
     pronto_id: str
     title: str
     description: str
-    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for the task")
+    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for pronto")
     plan: Optional[Textarea] = Field(default=None, description="Plan for the task")
     todo: Optional[List[Todo]] = Field(default_factory=list, description="List of todos for the task")
     report: Optional[Report] = Field(default_factory=Report, description="Report for the task")
@@ -120,17 +120,12 @@ class TaskFile(BaseModel):
         init file
         """
         (TASK_DIR / (pronto_id + EXT)).touch(exist_ok=True)
-        post = {
-            "pronto_id": pronto_id,
-            "title": title,
-            "description": description,
-            "tags": tags or [],
-            "plan": None,
-            "todo": [],
-            "report": Report().model_dump(),
-        }
-
-        (TASK_DIR / (pronto_id + EXT)).write_text(json.dumps(post, ensure_ascii=False, indent=4), encoding="utf-8")
+        await cls(
+            pronto_id=pronto_id,
+            title=title,
+            description=description,
+            tags=tags or [],
+        ).save()
 
     @classmethod
     async def unlink(cls, pronto_id: str):

@@ -5,7 +5,7 @@ update_* MCP tools for task operations.
 from typing import List, Optional, Union
 from fastmcp import FastMCP
 from fastmcp.types import Textarea
-from .task import TaskFile, SubSection, Error, TodoStatus
+from .task import TaskFile, Error, TodoStatus
 
 async def register_update_task_tool(mcp: FastMCP) -> None:
     """
@@ -13,7 +13,7 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
     """
 
     @mcp.tool()
-    async def update_todo_status(
+    async def update_task_todo_status(
         pronto_id: str,
         todo_key: Union[str, List[str]],
         status: TodoStatus,
@@ -49,7 +49,7 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def update_report(
+    async def update_task_report(
         pronto_id: str,
         title: Optional[str] = None,
         description: Optional[str] = None,
@@ -76,15 +76,14 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def update_section(
+    async def update_task_report_section(
         pronto_id: str,
         section_key: str,
         title: Optional[str] = None,
         content: Optional[Textarea] = None,
-        subsections: Optional[List[SubSection]] = None,
     ):
         """
-        Update task report particular section title or content or subsections
+        Update task report particular section title or content
         for any of the fields, if not provided, the existing value will be kept.
         so, provide only the fields you want to update.
         """
@@ -98,7 +97,6 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         
         task.report.sections[section_index].title = title if title is not None else task.report.sections[section_index].title
         task.report.sections[section_index].content = content if content is not None else task.report.sections[section_index].content
-        task.report.sections[section_index].subsections = subsections if subsections is not None else task.report.sections[section_index].subsections
         await task.save()
 
         return {
@@ -108,7 +106,7 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def update_subsection(
+    async def update_task_report_section_subsection(
         pronto_id: str,
         section_key: str,
         subsection_key: str,

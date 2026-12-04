@@ -6,7 +6,7 @@ import secrets
 import string
 from typing import List, Optional
 from fastmcp import FastMCP
-from .task.task import TaskFile
+from .task.task import TaskFile, Error
 from .notes.notes import NotesFile
 
 async def _generate_unique_id():
@@ -28,9 +28,9 @@ async def register_init_and_unlink_pronto_tool(mcp: FastMCP) -> None:
         tags: Optional[List[str]] = None,
     ):
         """
-        Initialize pronto before to get `pronto_id` to use task, notes and tables.
+        Initialize pronto before to get `pronto_id` to use task, notes and db.
         Returns the unique ID `pronto_id` with `pronto_` as prefix.
-        Use the generated unique ID for all task, notes and table tools to use.
+        Use the generated unique ID for all task, notes and db tools to use.
         Reinitializing will provide new `pronto_id`, 
         you can use all created or provided pronto `pronto_id` as a independent system.
         """
@@ -54,11 +54,14 @@ async def register_init_and_unlink_pronto_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def unlink(pronto_id: str):
+    async def unlink_pronto(pronto_id: str):
         """
-        Unlink the pronto, deletes all data including task, notes, and table.
+        Unlink the pronto, deletes all data including task, notes, and db.
         deletes everything associated with the provided pronto_id.
         """
+        task = await TaskFile.from_config(pronto_id)
+        if isinstance(task, Error):
+            return task
         await TaskFile.unlink(pronto_id=pronto_id)
         await NotesFile.unlink(pronto_id=pronto_id)
         return {

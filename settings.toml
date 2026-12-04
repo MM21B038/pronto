@@ -2,4 +2,4 @@
 media = "media"
 task = "task"
 notes = "notes"
-table = "table"
+db = "db"

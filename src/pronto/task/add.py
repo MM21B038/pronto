@@ -13,12 +13,12 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
     """
 
     @mcp.tool()
-    async def add_or_update_plan(
+    async def add_or_replace_task_plan(
         pronto_id: str,
         plan: Textarea,
     ):
         """
-        Add or update task plan
+        Add task plan or replace existing plan
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -41,12 +41,13 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def add_todo(
+    async def add_task_todo(
         pronto_id: str,
         todo: Union[str, List[str]],
     ):
         """
-        Add task todo
+        Add todos using pronto_id and todo
+        where, todo could be the value of todo or list of value of todo's
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -64,7 +65,7 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def add_or_replace_report(
+    async def add_or_replace_task_report(
         pronto_id: str,
         report: Report,
     ):
@@ -85,12 +86,12 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def add_section(
+    async def add_task_report_section(
         pronto_id: str,
         section: Section
     ):
         """
-        Add task section
+        Add task report section
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -106,7 +107,7 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def add_subsection(
+    async def add_task_report_section_subsection(
         pronto_id: str,
         section_key: str,
         subsection: SubSection

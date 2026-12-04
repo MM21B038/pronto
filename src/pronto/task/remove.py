@@ -12,7 +12,7 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
     """
 
     @mcp.tool()
-    async def remove_todo(
+    async def remove_task_todo(
         pronto_id: str,
         todo_key: Union[str, List[str]],
     ):
@@ -47,7 +47,7 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def remove_section(
+    async def remove_task_report_section(
         pronto_id: str,
         section_key: Union[str, List[str]],
     ):
@@ -82,7 +82,7 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def remove_subsection(
+    async def remove_task_report_section_subsection(
         pronto_id: str,
         section_key: str,
         subsection_key: Union[str, List[str]],

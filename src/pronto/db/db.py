@@ -1,0 +1,449 @@
+"""
+Task class for operations and management
+"""
+
+import json
+import secrets
+import string
+from enum import Enum
+from typing import Any, Dict, List, Optional, Literal, Union
+from pydantic import BaseModel, ConfigDict, Field
+from settings import DB_DIR, EXT
+
+IdType = Literal["table", "subsection", "todo"]
+OnDelete = Literal["cascade", "keep"]
+DataType = Literal["string", "integer", "enum", "bool"]
+
+class DataTypeEnum(str, Enum):
+    """
+    Data Type Enum
+    """
+    STRING = "string"
+    INTEGER = "integer"
+    ENUM = "enum"
+    BOOL = "bool"
+
+    @property
+    def python_type(self) -> type:
+        """
+        Get python type
+        """
+        mapping = {
+            DataTypeEnum.STRING: str,
+            DataTypeEnum.INTEGER: int,
+            DataTypeEnum.ENUM: Enum,
+            DataTypeEnum.BOOL: bool,
+        }
+        return mapping[self]
+
+def _hide_internal_fields(schema: Dict[str, Any]) -> None:
+    schema.get("properties", {}).pop("table_key", None)
+    schema.get("properties", {}).pop("id", None)
+    schema.get("properties", {}).pop("rows", None)
+
+def _generate_unique_id(idtype: IdType = "todo"):
+    """
+    Generate a unique ID for a task with `pronto_` as prefix.
+    """
+    alphabet = string.ascii_letters + string.digits
+    return f"{idtype}_{''.join(secrets.choice(alphabet) for _ in range(6))}"
+
+class Error(BaseModel):
+    """
+    Not Exist Error
+    """
+    status: str = "failed"
+    message: Any
+
+class SecondaryKey(BaseModel):
+    """
+    secondary key config
+    """
+    name: str = Field(..., description="Name of this secondary key as a column")
+    table_name: str = Field(
+        ...,
+        description=(
+            "Name of the other table to which have to establish relationship with, "
+            "will use the primary key value of this column as a secondary key"
+        )
+    )
+    on_delete: OnDelete = Field(default="cascade", description="On delete operation")
+
+class Column(BaseModel):
+    """
+    Column Definition
+    """
+    name: str = Field(..., description="Name of the column")
+    data_type: DataType = Field(..., description="Data type of the column")
+    not_null: bool = Field(default=False, description="Whether NULL values are disallowed")
+    unique: bool = Field(default=False, description="Should contain unique values")
+    default_value: Optional[str] = Field(default=None, description="Any default value to keep")
+
+    @classmethod
+    async def create_default_pk(cls):
+        """
+        creates default pk
+        """
+        return Column(
+            name="pk",
+            data_type=DataTypeEnum("integer"),
+            not_null=True,
+            unique=True,
+            default_value=-1
+        )
+
+    async def validate_model_rule(self):
+        """
+        validating model inner rules
+        """
+        if self.default_value is not None:
+            expected_type = DataTypeEnum(self.data_type).python_type
+            if (expected_type is int and isinstance(self.default_value, bool)) or not isinstance(
+                self.default_value, expected_type
+            ):
+                return Error(
+                    message=(
+                        f"default_value:{self.default_value} doesn't align with column:{self.name} "
+                        f"data_type:{self.data_type} provided"
+                    )
+                )
+        return self
+
+class Row(BaseModel):
+    """
+    Table Row
+    """
+    item: List[Any] = Field(default_factory=list)
+
+class Item(BaseModel):
+    """
+    Table item
+    """
+    column_name: str = Field(..., default="Name of the column")
+    value: str = Field(..., default="Value of the cell of that column to assign")
+
+class Table(BaseModel):
+    """
+    Table
+    """
+    model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
+    table_key: str = Field(default_factory=lambda: _generate_unique_id("table"))
+    name: str = Field(..., description="Name of the column")
+    columns: List[Union[Column, SecondaryKey]] = Field(
+        default_factory=list,
+        description=(
+            "List of Column Definition or add Column as Secondary Key."
+            "- Secondary Key column as to relate with other table to make operations easy and powerful."
+            "You cannot make add or delete the default column that will be created automatically with name `pk`"
+            "where `pk` was the default sequential integer as value and index column and was the primary key"
+        )
+    )
+    primary_key: Optional[str] = Field(
+        default='pk',
+        description=(
+            "Name of the single column name to keep as primary key"
+            "By default `pk` auto generated column that always exist will be as primary key and was the index with value as sequential integer"
+            "Highgly optimized to keep primary_key as 'pk' and will be recommended one and default"
+        )
+    )
+    rows: List[Row] = Field(default_factory=list)
+
+    async def add_pk_column_if_not_exist(self):
+        """
+        add pk column if not exist
+        """
+        pk_column = await Column.create_default_pk()
+        if len(self.columns) == 0:
+            self.columns.append(pk_column)
+        elif isinstance(self.columns[0], SecondaryKey) or self.columns[0] != pk_column:
+            self.columns = [pk_column] + self.columns
+
+        idx = 1
+        for row in self.rows:
+            row = [idx] + row
+            idx += 1
+        return
+
+    async def get_primary_key_index(self):
+        """
+        get primary key index
+        """
+        if self.primary_key == "pk":
+            return 0
+        for idx, col in enumerate(self.columns):
+            if col.name == self.primary_key:
+                return idx
+        return -1
+
+    async def find_column_index(self, column_name: str):
+        """
+        find column index if exist
+        """
+        for idx, col in enumerate(self.columns):
+            if col.name == column_name:
+                return idx
+        return Error(
+            message=f"no such column name:{column_name} exist in table:{self.name}"
+        )
+
+    async def find_column(self, column_name: str):
+        """
+        find column if exist
+        """
+        for col in self.columns:
+            if col.name == column_name:
+                return col
+        return Error(
+            message=f"no such column name:{column_name} exist in table:{self.name}"
+        )
+
+    async def find_row_index(self, column_name: str, value: Any):
+        """
+        find row index if exist
+        """
+        column_index = await self.find_column_index(column_name=column_name)
+        if isinstance(column_index, Error):
+            return column_index
+
+        if not isinstance(value, self.columns[column_index].data_type.python_type):
+            return Error(
+                message=(
+                    f"column with name:{column_name} exist but the provided value:{value} type doesn't match"
+                    f"with column data_type:{self.columns[column_index].data_type.value}"
+                )
+            )
+
+        for idx, row in enumerate(self.rows):
+            if row.item[column_index] == value:
+                return idx
+        return Error(
+            message=f"column with name:{column_name} exist but no provided value:{value} matched with any data in the column"
+        )
+
+class Cell(BaseModel):
+    """
+    Table Cell
+    """
+    column_name: str = Field(..., default="Name of the column")
+    row_pk_value: Any = Field(..., description="pk column value of the row")
+    value: str = Field(..., default="Value of the cell of that column to assign")
+
+    async def find_coordinate(self, table: Table):
+        """
+        validating model inner rules
+        """
+        column_index = await table.find_column_index(column_name=self.column_name)
+        if isinstance(column_index, Error):
+            return column_index
+
+        row_index = await table.find_row_index(column_name=table.primary_key, value=self.row_pk_value)
+        if isinstance(row_index, Error):
+            return row_index
+
+        return [row_index, column_index]
+
+
+class DBFile(BaseModel):
+    """
+    Task File
+    """
+    pronto_id: str
+    title: str
+    description: str
+    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for pronto")
+    tables: Optional[List[Table]] = Field(default_factory=list, description="List of tables")
+
+    @classmethod
+    async def init(
+        cls,
+        pronto_id: str,
+        title: str,
+        description: str,
+        tags: Optional[List[str]] = None
+    ):
+        """
+        init file
+        """
+        (DB_DIR / (pronto_id + EXT)).touch(exist_ok=True)
+        await DBFile(
+            pronto_id=pronto_id,
+            title=title,
+            description=description,
+            tags=tags or [],
+        ).save()
+
+    @classmethod
+    async def unlink(cls, pronto_id: str):
+        """
+        unlink task file
+        """
+        path = DB_DIR / (pronto_id + EXT)
+        if path.exists():
+            path.unlink()
+
+    @classmethod
+    async def from_config(cls, pronto_id):
+        """
+        Loading from config
+        """
+        if (DB_DIR / (pronto_id + EXT)).exists():
+            with open(DB_DIR / (pronto_id + EXT), "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return DBFile(**data)
+        return Error(
+            message=(
+                f"`{pronto_id}` pronto_id does not exist,"
+                "please recheck and provide correct id"
+                "or init_pronto first If not."
+            )
+        )
+
+    async def save(self):
+        """
+        Save the task to the corresponding JSON file.
+        """
+        (DB_DIR / (self.pronto_id + EXT)).write_text(self.model_dump_json(indent=4), encoding="utf-8")
+
+    async def get_table_index(self, table_name: str):
+        """
+        get table index
+        """
+        for idx, table in enumerate(self.tables):
+            if table.name == table_name:
+                return idx
+        return Error(message=f"No table with name:{table_name} exist")
+
+    async def get_table(self, table_name: str):
+        """
+        return table model
+        """
+        for table in self.tables:
+            if table.name == table_name:
+                return table
+        return Error(message=f"No table with name:{table_name} exist")
+
+    async def validate_row(self, table_name: str, row: Row):
+        """
+        validate row as per columns config
+        """
+        table_index = await self.get_table_index(table_name=table_name)
+        if isinstance(table_index, Error):
+            return table_index
+
+        table = self.tables[table_index]
+        errors = []
+        pk_index = await table.get_primary_key_index()
+        for idx, col in enumerate(table.columns):
+            value = row[idx]
+            if isinstance(col, SecondaryKey):
+                sec_table_index = await self.get_table_index(col.table_name)
+                if isinstance(sec_table_index, Error):
+                    errors.append(sec_table_index)
+                    continue
+                sec_table = self.tables[sec_table_index]
+                sec_pk_index = await sec_table.get_primary_key_index()
+                for r in sec_table.rows:
+                    if r.item[sec_pk_index] == value:
+                        continue
+                errors.append(
+                    Error(
+                        message=(
+                            f"no such value:{value} for column:{col.name} which is SecondaryKey based column not exist in"
+                            f"pk column:{sec_table.columns[sec_pk_index].name} of the table:{sec_table.name}"
+                        )
+                    )
+                )
+            if not isinstance(value, DataTypeEnum(col.data_type).python_type):
+                errors.append(Error(message=f"data_type error for column:{col.name}, provided value:{value} and correct data_type:{col.data_type}"))
+            if col.not_null and value is None:
+                errors.append(Error(message=f"value not provided for column:{col.name} which doesn't allow NULL/none value"))
+            if value is not None and col.unique:
+                for r in table.rows:
+                    if r.item[idx] == value:
+                        errors.append(
+                            Error(
+                                message=(
+                                    f"column:{col.name} definition says unique=true, and same value:{value}"
+                                    f"provided at primary_key::{table.primary_key}:{r[pk_index]}"
+                                )
+                            )
+                        )
+                        break
+        if errors:
+            return Error(
+                message=Error
+            )
+        return row
+
+    async def add_row(self, table_name: str, items: List[Item]):
+        """
+        add new row
+        """
+        table_index = await self.get_table_index(table_name=table_name)
+        if isinstance(table_index, Error):
+            return table_index
+
+        row_dict = {}
+        for item in items:
+            row_dict[item.column_name] = item.value
+        row_dict["pk"] = self.tables[table_index].rows[-1][0] if len(self.tables[table_index].rows) > 0 else 1
+        row = await self.validate_row(
+            table_name=table_name,
+            row=Row(item=[row_dict.get(col.name, col.default_value) for col in self.tables[table_index].columns])
+        )
+        if isinstance(row, Error):
+            return row
+        self.tables[table_index].rows.append(row)
+        return row
+
+    async def add_column(self, table_name: str, column: Union[Column, SecondaryKey], exist_row_value: Any):
+        """
+        add new column
+        """
+        if isinstance(column, Column) and not isinstance(exist_row_value, DataTypeEnum(column.data_type).python_type):
+            return Error(
+                message=(
+                    f"provided exist_row_value:{exist_row_value} type doesn't match with the column data_type:{column.data_type}"
+                )
+            )
+
+        sec_table = await self.get_table(table_name=column.table_name)
+        if isinstance(sec_table, Error):
+            return sec_table
+
+        sec_table_pk_index = await sec_table.get_primary_key_index()
+        sec_table_pk_column = sec_table.columns[sec_table_pk_index]
+        if not isinstance(exist_row_value, DataTypeEnum(sec_table.columns[sec_table_pk_index].data_type).python_type):
+            return Error(
+                message=(
+                    f"provided exist_row_value:{exist_row_value} type doesn't match with the related"
+                    f"table primary_key column data_type:{sec_table_pk_column.data_type}"
+                    f"of the associated related table:{sec_table.name} primary_key column:{sec_table_pk_column}"
+                )
+            )
+
+        exist = False
+        for row in sec_table.rows:
+            if row.item[sec_table_pk_index] == exist_row_value:
+                exist = True
+                break
+
+        if not exist:
+            return Error(
+                message=(
+                    f"provided exist_row_value:{exist_row_value} doesn't match any of the with value"
+                    f"of the associated related table:{sec_table.name} primary_key column:{sec_table_pk_column}"
+                )
+            )
+
+        table_index = await self.get_table_index(table_name=table_name)
+        if isinstance(table_index, Error):
+            return table_index
+
+        table = self.tables[table_index]
+        table.columns.append(column)
+        for row in table.rows:
+            row.item.append(exist_row_value)
+
+        self.tables[table_index] = table
+        return table

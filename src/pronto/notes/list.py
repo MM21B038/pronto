@@ -56,7 +56,7 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
     """
 
     @mcp.tool()
-    async def list_notes(
+    async def list_note(
         pronto_id: str,
         option: Union[PaginationFilter, LastN] = Field(..., description="Choose Filter")
     ):
@@ -80,7 +80,7 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def list_notes_title(
+    async def list_note_title(
         pronto_id: str
     ):
         """

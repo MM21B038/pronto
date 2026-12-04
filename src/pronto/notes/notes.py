@@ -43,8 +43,8 @@ class NotesFile(BaseModel):
     pronto_id: str
     title: str
     description: str
-    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for the task")
-    notes: List[Note] = Field(default_factory=list, description="List of note")
+    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for pronto")
+    notes: Optional[List[Note]] = Field(default_factory=list, description="List of note")
 
     @classmethod
     async def from_file(cls, pronto_id: str):
@@ -67,15 +67,12 @@ class NotesFile(BaseModel):
         init file
         """
         (NOTES_DIR / (pronto_id + EXT)).touch(exist_ok=True)
-        post = {
-            "pronto_id": pronto_id,
-            "title": title,
-            "description": description,
-            "tags": tags or [],
-            "notes": [],
-        }
-
-        (NOTES_DIR / (pronto_id + EXT)).write_text(json.dumps(post, ensure_ascii=False, indent=4), encoding="utf-8")
+        await cls(
+            pronto_id=pronto_id,
+            title=title,
+            description=description,
+            tags=tags or [],
+        ).save()
 
     @classmethod
     async def unlink(cls, pronto_id: str):
