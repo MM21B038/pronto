@@ -5,7 +5,6 @@ Task class for operations and management
 import json
 import secrets
 import string
-from enum import Enum
 from typing import Any, Dict, List, Optional, Literal, Union
 from pydantic import BaseModel, ConfigDict, Field
 from settings import DB_DIR, EXT
@@ -13,28 +12,6 @@ from settings import DB_DIR, EXT
 IdType = Literal["table", "subsection", "todo"]
 OnDelete = Literal["cascade", "keep"]
 DataType = Literal["string", "integer", "enum", "bool"]
-
-class DataTypeEnum(str, Enum):
-    """
-    Data Type Enum
-    """
-    STRING = "string"
-    INTEGER = "integer"
-    ENUM = "enum"
-    BOOL = "bool"
-
-    @property
-    def python_type(self) -> type:
-        """
-        Get python type
-        """
-        mapping = {
-            DataTypeEnum.STRING: str,
-            DataTypeEnum.INTEGER: int,
-            DataTypeEnum.ENUM: Enum,
-            DataTypeEnum.BOOL: bool,
-        }
-        return mapping[self]
 
 def _hide_internal_fields(schema: Dict[str, Any]) -> None:
     schema.get("properties", {}).pop("table_key", None)
@@ -47,6 +24,17 @@ def _generate_unique_id(idtype: IdType = "todo"):
     """
     alphabet = string.ascii_letters + string.digits
     return f"{idtype}_{''.join(secrets.choice(alphabet) for _ in range(6))}"
+
+async def _check_data_type(data_type: DataType, value: Any, enum_values: List[Any] = None):
+    if data_type == "integer" and isinstance(value, int):
+        return True
+    if data_type == "string" and isinstance(value, str):
+        return True
+    if data_type == "bool" and not isinstance(value, int) and isinstance(value, bool):
+        return True
+    if data_type == "enum" and enum_values is not None:
+        return True
+    return False
 
 class Error(BaseModel):
     """
@@ -86,7 +74,7 @@ class Column(BaseModel):
         """
         return Column(
             name="pk",
-            data_type=DataTypeEnum("integer"),
+            data_type="integer",
             not_null=True,
             unique=True,
             default_value=-1
@@ -97,10 +85,7 @@ class Column(BaseModel):
         validating model inner rules
         """
         if self.default_value is not None:
-            expected_type = DataTypeEnum(self.data_type).python_type
-            if (expected_type is int and isinstance(self.default_value, bool)) or not isinstance(
-                self.default_value, expected_type
-            ):
+            if not await _check_data_type(data_type=self.data_type, value=self.default_value):
                 return Error(
                     message=(
                         f"default_value:{self.default_value} doesn't align with column:{self.name} "
@@ -175,6 +160,15 @@ class Table(BaseModel):
                 return idx
         return -1
 
+    async def get_primary_key_column(self):
+        """
+        get primary key index
+        """
+        for col in self.columns:
+            if col.name == self.primary_key:
+                return col
+        return -1
+
     async def find_column_index(self, column_name: str):
         """
         find column index if exist
@@ -197,6 +191,25 @@ class Table(BaseModel):
             message=f"no such column name:{column_name} exist in table:{self.name}"
         )
 
+    async def _find_row_idx_with_value(self, value: Any,  column_name: Optional[str] = None, column_index: Optional[int] = None):
+        """
+        find row idx with value
+        """
+        if column_index is None and column_name is not None:
+            column_index = await self.find_column_index(column_name=column_name)
+            if isinstance(column_index, Error):
+                return column_index
+        elif column_index is not None:
+            return Error(
+                message="Neither of column_name and column_index was provided"
+            )
+        for idx, row in enumerate(self.rows):
+            if row.item[column_index] == value:
+                return idx
+        return Error(
+            message=f"No such value:{value} exist in table:{self.name} and column:{self.columns[column_index]}"
+        )
+
     async def find_row_index(self, column_name: str, value: Any):
         """
         find row index if exist
@@ -205,20 +218,24 @@ class Table(BaseModel):
         if isinstance(column_index, Error):
             return column_index
 
-        if not isinstance(value, self.columns[column_index].data_type.python_type):
+        data_type = self.columns[column_index].data_type
+        if not await _check_data_type(data_type=data_type, value=value):
             return Error(
                 message=(
                     f"column with name:{column_name} exist but the provided value:{value} type doesn't match"
-                    f"with column data_type:{self.columns[column_index].data_type.value}"
+                    f"with column data_type:{data_type}"
                 )
             )
 
-        for idx, row in enumerate(self.rows):
-            if row.item[column_index] == value:
-                return idx
-        return Error(
-            message=f"column with name:{column_name} exist but no provided value:{value} matched with any data in the column"
-        )
+        return await self._find_row_idx_with_value(value=value, column_index=column_index)
+
+    async def get_new_pk_column_value(self):
+        """
+        get the next/new pk value
+        """
+        if len(self.columns) == 0 or isinstance(self.columns[0], SecondaryKey) or self.columns[0].name != "pk":
+            await self.add_pk_column_if_not_exist()
+        return self.rows[-1][0] + 1 if len(self.rows) != 0 else 1
 
 class Cell(BaseModel):
     """
@@ -322,6 +339,24 @@ class DBFile(BaseModel):
                 return table
         return Error(message=f"No table with name:{table_name} exist")
 
+    async def _check_secondary_value_type_and_exist(self, column:SecondaryKey, value: Any):
+        table = await self.get_table(table_name=column.table_name)
+        if isinstance(table, Error):
+            return table
+
+        primary_key_column = await table.get_primary_key_column()
+        data_type = primary_key_column.data_type
+        if not _check_data_type(data_type=data_type, value=value):
+            return Error(
+                message=f"data type error, value should be of type:{data_type} where given value:{value}"
+            )
+
+        exist = await table.find_row_index(value=value, column_name=primary_key_column.name)
+        if isinstance(exist, Error):
+            return exist
+
+        return True
+
     async def validate_row(self, table_name: str, row: Row):
         """
         validate row as per columns config
@@ -329,34 +364,24 @@ class DBFile(BaseModel):
         table_index = await self.get_table_index(table_name=table_name)
         if isinstance(table_index, Error):
             return table_index
-
         table = self.tables[table_index]
+
         errors = []
         pk_index = await table.get_primary_key_index()
         for idx, col in enumerate(table.columns):
             value = row[idx]
+
             if isinstance(col, SecondaryKey):
-                sec_table_index = await self.get_table_index(col.table_name)
-                if isinstance(sec_table_index, Error):
-                    errors.append(sec_table_index)
-                    continue
-                sec_table = self.tables[sec_table_index]
-                sec_pk_index = await sec_table.get_primary_key_index()
-                for r in sec_table.rows:
-                    if r.item[sec_pk_index] == value:
-                        continue
-                errors.append(
-                    Error(
-                        message=(
-                            f"no such value:{value} for column:{col.name} which is SecondaryKey based column not exist in"
-                            f"pk column:{sec_table.columns[sec_pk_index].name} of the table:{sec_table.name}"
-                        )
-                    )
-                )
-            if not isinstance(value, DataTypeEnum(col.data_type).python_type):
+                exist = await self._check_secondary_value_type_and_exist(column=col, value=value)
+                if isinstance(exist, Error):
+                    errors.append(exist)
+
+            if not await _check_data_type(data_type=col.data_type, value=value):
                 errors.append(Error(message=f"data_type error for column:{col.name}, provided value:{value} and correct data_type:{col.data_type}"))
+
             if col.not_null and value is None:
                 errors.append(Error(message=f"value not provided for column:{col.name} which doesn't allow NULL/none value"))
+
             if value is not None and col.unique:
                 for r in table.rows:
                     if r.item[idx] == value:
@@ -382,25 +407,26 @@ class DBFile(BaseModel):
         table_index = await self.get_table_index(table_name=table_name)
         if isinstance(table_index, Error):
             return table_index
+        table = self.tables[table_index]
 
         row_dict = {}
         for item in items:
             row_dict[item.column_name] = item.value
-        row_dict["pk"] = self.tables[table_index].rows[-1][0] if len(self.tables[table_index].rows) > 0 else 1
+        row_dict["pk"] = await table.get_new_pk_column_value()
+
         row = await self.validate_row(
             table_name=table_name,
-            row=Row(item=[row_dict.get(col.name, col.default_value) for col in self.tables[table_index].columns])
+            row=Row(item=[row_dict.get(col.name) if row_dict.get(col.name) is not None else col.default_value for col in table.columns])
         )
-        if isinstance(row, Error):
-            return row
-        self.tables[table_index].rows.append(row)
+        if isinstance(row, Row):
+            table.rows.append(row)
         return row
 
     async def add_column(self, table_name: str, column: Union[Column, SecondaryKey], exist_row_value: Any):
         """
         add new column
         """
-        if isinstance(column, Column) and not isinstance(exist_row_value, DataTypeEnum(column.data_type).python_type):
+        if isinstance(column, Column) and not await _check_data_type(data_type=column.data_type, value=exist_row_value):
             return Error(
                 message=(
                     f"provided exist_row_value:{exist_row_value} type doesn't match with the column data_type:{column.data_type}"
@@ -413,7 +439,7 @@ class DBFile(BaseModel):
 
         sec_table_pk_index = await sec_table.get_primary_key_index()
         sec_table_pk_column = sec_table.columns[sec_table_pk_index]
-        if not isinstance(exist_row_value, DataTypeEnum(sec_table.columns[sec_table_pk_index].data_type).python_type):
+        if not await _check_data_type(data_type=sec_table.columns[sec_table_pk_index].data_type, value=exist_row_value):
             return Error(
                 message=(
                     f"provided exist_row_value:{exist_row_value} type doesn't match with the related"
@@ -444,6 +470,4 @@ class DBFile(BaseModel):
         table.columns.append(column)
         for row in table.rows:
             row.item.append(exist_row_value)
-
-        self.tables[table_index] = table
         return table
