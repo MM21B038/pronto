@@ -13,7 +13,7 @@ async def register_create_db_tool(mcp: FastMCP) -> None:
     @mcp.tool()
     async def create_db_table(
         pronto_id: str,
-        table: Table
+        table_name: str,
     ):
         """
         create/add new table in the db
@@ -22,6 +22,9 @@ async def register_create_db_tool(mcp: FastMCP) -> None:
         if isinstance(db, Error):
             return db
 
+        table = Table(
+            name=table_name,
+        )
         await table.add_pk_column_if_not_exist()
         db.tables.append(table)
         await db.save()

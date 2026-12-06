@@ -29,6 +29,9 @@ load-plugins = ["pylint_pydantic"]
 [tool.pylint.format]
 max-line-length = 150
 
+[tool.pylint.design]
+max-returns = 10
+
 [dependency-groups]
 dev = [
     "pylint>=4.1.5",

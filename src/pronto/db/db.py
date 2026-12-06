@@ -16,6 +16,7 @@ DataType = Literal["string", "integer", "enum", "bool"]
 def _hide_internal_fields(schema: Dict[str, Any]) -> None:
     schema.get("properties", {}).pop("table_key", None)
     schema.get("properties", {}).pop("id", None)
+    schema.get("properties", {}).pop("columns", None)
     schema.get("properties", {}).pop("rows", None)
 
 def _generate_unique_id(idtype: IdType = "todo"):
@@ -25,7 +26,9 @@ def _generate_unique_id(idtype: IdType = "todo"):
     alphabet = string.ascii_letters + string.digits
     return f"{idtype}_{''.join(secrets.choice(alphabet) for _ in range(6))}"
 
-async def _check_data_type(data_type: DataType, value: Any, enum_values: List[Any] = None):
+async def _check_data_type(data_type: DataType, value: Optional[Any]=None, enum_values: List[Any] = None):
+    if value is None:
+        return True
     if data_type == "integer" and isinstance(value, int):
         return True
     if data_type == "string" and isinstance(value, str):
@@ -47,7 +50,7 @@ class SecondaryKey(BaseModel):
     """
     secondary key config
     """
-    name: str = Field(..., description="Name of this secondary key as a column")
+    name: str = Field(..., description="Name of this secondary key as a column name")
     table_name: str = Field(
         ...,
         description=(
@@ -65,7 +68,7 @@ class Column(BaseModel):
     data_type: DataType = Field(..., description="Data type of the column")
     not_null: bool = Field(default=False, description="Whether NULL values are disallowed")
     unique: bool = Field(default=False, description="Should contain unique values")
-    default_value: Optional[str] = Field(default=None, description="Any default value to keep")
+    default_value: Optional[Any] = Field(default=None, description="Any default value to keep")
 
     @classmethod
     async def create_default_pk(cls):
@@ -104,8 +107,8 @@ class Item(BaseModel):
     """
     Table item
     """
-    column_name: str = Field(..., default="Name of the column")
-    value: str = Field(..., default="Value of the cell of that column to assign")
+    column_name: str = Field(..., description="Name of the column")
+    value: str = Field(..., description="Value of the cell of that column to assign")
 
 class Table(BaseModel):
     """
@@ -199,7 +202,7 @@ class Table(BaseModel):
             column_index = await self.find_column_index(column_name=column_name)
             if isinstance(column_index, Error):
                 return column_index
-        elif column_index is not None:
+        elif column_name is None and column_index is None:
             return Error(
                 message="Neither of column_name and column_index was provided"
             )
@@ -210,7 +213,7 @@ class Table(BaseModel):
             message=f"No such value:{value} exist in table:{self.name} and column:{self.columns[column_index]}"
         )
 
-    async def find_row_index(self, column_name: str, value: Any):
+    async def find_row_index_with_value(self, column_name: str, value: Any):
         """
         find row index if exist
         """
@@ -235,15 +238,49 @@ class Table(BaseModel):
         """
         if len(self.columns) == 0 or isinstance(self.columns[0], SecondaryKey) or self.columns[0].name != "pk":
             await self.add_pk_column_if_not_exist()
-        return self.rows[-1][0] + 1 if len(self.rows) != 0 else 1
+        return self.rows[-1].item[0] + 1 if len(self.rows) != 0 else 1
+
+    async def get_total_null_values(self, column_name: str):
+        """
+        returns total no of null values in that column
+        """
+        column_index = await self.find_column_index(column_name=column_name)
+        if isinstance(column_index, Error):
+            return column_index
+
+        if self.columns[column_index].not_null:
+            return 0
+
+        total = 0
+        for row in self.rows:
+            if row.item[column_index] is None:
+                total += 1
+        return total
+
+    async def get_enum_data_type_column_data_summary(self):
+        """
+        Enum data type column data summary
+        """
+        summary = {}
+        for idx, column in enumerate(self.columns):
+            if column.data_type == "enum":
+                data = {}
+                for row in self.rows:
+                    if row.item[idx] not in data:
+                        data[row.item[idx]] = 1
+                    else:
+                        data[row.item[idx]] += 1
+                summary[column.name] = data
+        return summary
+                    
 
 class Cell(BaseModel):
     """
     Table Cell
     """
-    column_name: str = Field(..., default="Name of the column")
+    column_name: str = Field(..., description="Name of the column")
     row_pk_value: Any = Field(..., description="pk column value of the row")
-    value: str = Field(..., default="Value of the cell of that column to assign")
+    value: str = Field(..., description="Value of the cell of that column to assign")
 
     async def find_coordinate(self, table: Table):
         """
@@ -253,7 +290,7 @@ class Cell(BaseModel):
         if isinstance(column_index, Error):
             return column_index
 
-        row_index = await table.find_row_index(column_name=table.primary_key, value=self.row_pk_value)
+        row_index = await table.find_row_index_with_value(column_name=table.primary_key, value=self.row_pk_value)
         if isinstance(row_index, Error):
             return row_index
 
@@ -339,7 +376,10 @@ class DBFile(BaseModel):
                 return table
         return Error(message=f"No table with name:{table_name} exist")
 
-    async def _check_secondary_value_type_and_exist(self, column:SecondaryKey, value: Any):
+    async def _validate_secondary_value_type_and_exist(self, column:SecondaryKey, value: Any):
+        """
+        check secondary value data typea and exist
+        """
         table = await self.get_table(table_name=column.table_name)
         if isinstance(table, Error):
             return table
@@ -351,10 +391,35 @@ class DBFile(BaseModel):
                 message=f"data type error, value should be of type:{data_type} where given value:{value}"
             )
 
-        exist = await table.find_row_index(value=value, column_name=primary_key_column.name)
+        exist = await table.find_row_index_with_value(value=value, column_name=primary_key_column.name)
         if isinstance(exist, Error):
             return exist
 
+        return True
+
+    async def _validate_unique_value(self, table: Table, column: Column, value: Any):
+        """
+        check was value unique
+        """
+        if value is None or not column.unique:
+            return True
+
+        if table.name not in [t.name for t in self.tables]:
+            return Error(
+                message=f"table with name:{table.name} not exist in db with pronto_id:{self.pronto_id}"
+            )
+
+        if column.name not in [c.name for c in table.columns]:
+            return Error(
+                message=f"column with name:{column.name} not exist in table:{table.name}"
+            )
+
+        column_index = await table.find_column_index(column_name=column.name)
+        for row in table.rows:
+            if row.item[column_index] == value:
+                return Error(
+                    message=f"No duplicate values allowed for column:{column.name}, value provided {value} already exist"
+                )
         return True
 
     async def validate_row(self, table_name: str, row: Row):
@@ -367,12 +432,11 @@ class DBFile(BaseModel):
         table = self.tables[table_index]
 
         errors = []
-        pk_index = await table.get_primary_key_index()
         for idx, col in enumerate(table.columns):
-            value = row[idx]
+            value = row.item[idx]
 
             if isinstance(col, SecondaryKey):
-                exist = await self._check_secondary_value_type_and_exist(column=col, value=value)
+                exist = await self._validate_secondary_value_type_and_exist(column=col, value=value)
                 if isinstance(exist, Error):
                     errors.append(exist)
 
@@ -382,18 +446,10 @@ class DBFile(BaseModel):
             if col.not_null and value is None:
                 errors.append(Error(message=f"value not provided for column:{col.name} which doesn't allow NULL/none value"))
 
-            if value is not None and col.unique:
-                for r in table.rows:
-                    if r.item[idx] == value:
-                        errors.append(
-                            Error(
-                                message=(
-                                    f"column:{col.name} definition says unique=true, and same value:{value}"
-                                    f"provided at primary_key::{table.primary_key}:{r[pk_index]}"
-                                )
-                            )
-                        )
-                        break
+            unique = await self._validate_unique_value(table=table, column=col, value=value)
+            if isinstance(unique, Error):
+                errors.append(unique)
+
         if errors:
             return Error(
                 message=Error
@@ -422,16 +478,32 @@ class DBFile(BaseModel):
             table.rows.append(row)
         return row
 
-    async def add_column(self, table_name: str, column: Union[Column, SecondaryKey], exist_row_value: Any):
+    async def add_column(self, table_name: str, column: Union[Column, SecondaryKey], exist_row_value: Optional[Any]=None):
         """
         add new column
         """
+        table = await self.get_table(table_name=table_name)
+        if isinstance(table, Error):
+            return table
+
+        exist = await table.find_column(column_name=column.name)
+        if not isinstance(exist, Error):
+            return Error(
+                message="provided column with same name already exist"
+            )
+
         if isinstance(column, Column) and not await _check_data_type(data_type=column.data_type, value=exist_row_value):
             return Error(
                 message=(
                     f"provided exist_row_value:{exist_row_value} type doesn't match with the column data_type:{column.data_type}"
                 )
             )
+
+        if isinstance(column, Column):
+            table.columns.append(column)
+            for row in table.rows:
+                row.item.append(exist_row_value)
+            return table
 
         sec_table = await self.get_table(table_name=column.table_name)
         if isinstance(sec_table, Error):

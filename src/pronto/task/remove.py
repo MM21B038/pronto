@@ -12,41 +12,6 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
     """
 
     @mcp.tool()
-    async def remove_task_todo(
-        pronto_id: str,
-        todo_key: Union[str, List[str]],
-    ):
-        """
-        Remove task todo
-        """
-        wrong_keys = []
-        task = await TaskFile.from_config(pronto_id)
-        if isinstance(task, Error):
-            return task
-        
-        if isinstance(todo_key, str):
-            todo_key = [todo_key]
-        for key in todo_key:
-            todo_item = next((t for t in task.todo if t.todo_key == key), None)
-            if todo_item:
-                task.todo.remove(todo_item)
-            else:
-                wrong_keys.append(key)
-        await task.save()
-
-        if wrong_keys:
-            return {
-                "status": "partial_success",
-                "message": f"Some todo keys were not found: {', '.join(wrong_keys)}",
-                "todo": task.todo
-            }
-        return {
-            "status": "success",
-            "message": "Task todo removed successfully",
-            "todo": task.todo
-        }
-
-    @mcp.tool()
     async def remove_task_report_section(
         pronto_id: str,
         section_key: Union[str, List[str]],
@@ -88,7 +53,7 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
         subsection_key: Union[str, List[str]],
     ):
         """
-        Remove task report subsection in the given section
+        Remove task report subsections in the given section
         """
         wrong_keys = []
         task = await TaskFile.from_config(pronto_id)

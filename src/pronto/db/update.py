@@ -1,0 +1,100 @@
+"""
+update_* MCP tools for db operations.
+"""
+
+from typing import Any, List, Optional
+from fastmcp import FastMCP
+from .db import DBFile, Error, Row, Item, DataType
+
+async def register_update_db_tool(mcp: FastMCP) -> None:
+    """
+    Register the update db tool with the FastMCP instance.
+    """
+
+    @mcp.tool()
+    async def update_db_table_column(
+        pronto_id: str,
+        table_name: str,
+        column_name: str,
+        update_column_name: Optional[str] = None,
+        update_data_type: Optional[DataType] = None,
+        update_not_null: Optional[bool] = None,
+        update_unique: Optional[bool] = None,
+        update_default_value: Optional[Any] = None
+    ):
+        """
+        update db table column
+        """
+        db = await DBFile.from_config(pronto_id)
+        if isinstance(db, Error):
+            return db
+
+        table = await db.get_table(table_name=table_name)
+        if isinstance(table, Error):
+            return table
+
+        column = await table.find_column(column_name=column_name)
+        if isinstance(column, Error):
+            return column
+
+        column.name = update_column_name if update_column_name is not None else column.name
+        column.data_type = update_data_type if update_data_type is not None else column.data_type
+        column.not_null = update_not_null if update_not_null is not None else column.not_null
+        column.unique = update_unique if update_unique is not None else column.unique
+        column.default_value = update_default_value if update_default_value is not None else column.default_value
+
+        await db.save()
+
+        return {
+            "status": "success",
+            "columns": table.columns,
+        }
+
+    @mcp.tool()
+    async def update_db_table_row(
+        pronto_id: str,
+        table_name: str,
+        primary_key_column_row_value: Any,
+        items: List[Item],
+    ):
+        """
+        update db table row
+        """
+        db = await DBFile.from_config(pronto_id)
+        if isinstance(db, Error):
+            return db
+
+        table = await db.get_table(table_name=table_name)
+        if isinstance(table, Error):
+            return table
+
+        primary_key_column = await table.get_primary_key_column()
+        if isinstance(primary_key_column, Error):
+            return primary_key_column
+        primary_key_column_name = primary_key_column.name
+
+        row_index = await table.find_row_index_with_value(column_name=primary_key_column_name, value=primary_key_column_row_value)
+        if isinstance(row_index, Error):
+            return row_index
+        row = table.rows[row_index]
+
+        row_dict = {}
+        for item in items:
+            row_dict[item.column_name] = item.value
+        row_dict[primary_key_column_name] = primary_key_column_row_value
+        row_dict["pk"] = row[0]
+        updated_row = await db.validate_row(
+            table_name=table_name,
+            row=Row(item=[row_dict.get(col.name) if row_dict.get(col.name) is not None else row[idx] for idx, col in enumerate(table.columns)])
+        )
+        if isinstance(updated_row, Error):
+            return updated_row
+
+        table.rows[row_index] = updated_row
+        await db.save
+
+        return {
+            "status": "success",
+            "message": "updated the row successfully",
+            "row": updated_row,
+        }

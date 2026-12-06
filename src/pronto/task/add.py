@@ -18,7 +18,8 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         plan: Textarea,
     ):
         """
-        Add task plan or replace existing plan
+        Add/Replace task plan.
+        Write a full plan, logic, scenario, conditions, for the job you have to do to get clear cut idea.
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -41,21 +42,19 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool()
-    async def add_task_todo(
+    async def add_or_replace_task_todo(
         pronto_id: str,
-        todo: Union[str, List[str]],
+        todo: List[Todo],
     ):
         """
-        Add todos using pronto_id and todo
-        where, todo could be the value of todo or list of value of todo's
+        Add/Replace todos.
+        Where initial default status of each todo was pending, you can keep the status as you wanted.
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
             return task
 
-        if isinstance(todo, str):
-            todo = [todo]
-        task.todo.extend([Todo(value=t) for t in todo])
+        task.todo = todo
         await task.save()
 
         return {
@@ -70,7 +69,7 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         report: Report,
     ):
         """
-        Add task report or replace existing report
+        Add/Replace full task report
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
