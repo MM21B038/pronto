@@ -19,7 +19,7 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         status: TodoStatus,
     ):
         """
-        Update task todo status
+        Update single or multiple todo of the task
         """
         wrong_keys = []
         task = await TaskFile.from_config(pronto_id)
@@ -56,7 +56,10 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         conclusion: Optional[str] = None,
     ):
         """
-        Update task report title or description or conclusion
+        Update task report:
+        - title
+        - description
+        - conclusion
         for any of the fields, if not provided, the existing value will be kept.
         so, provide only the fields you want to update.
         """
@@ -83,7 +86,9 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         content: Optional[Textarea] = None,
     ):
         """
-        Update task report particular section title or content
+        Update task report particular section:
+        - title
+        - content
         for any of the fields, if not provided, the existing value will be kept.
         so, provide only the fields you want to update.
         """
@@ -114,7 +119,9 @@ async def register_update_task_tool(mcp: FastMCP) -> None:
         content: Optional[Textarea] = None,
     ):
         """
-        Update task report section particular subsection title or content
+        Update task report section particular subsection
+        - title
+        - content
         for any of the fields, if not provided, the existing value will be kept.
         so, provide only the fields you want to update.
         """

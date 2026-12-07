@@ -24,7 +24,15 @@ async def register_update_db_tool(mcp: FastMCP) -> None:
         update_enum_values: Optional[List[Any]] = None,
     ):
         """
-        Update db table column
+        Update db table column definition:
+        - column_name
+        - data_type
+        - not_null
+        - unique
+        - default_value
+        - enum_values
+        for any of the fields, if not provided, the existing value will be kept.
+        so, provide only the fields you want to update.
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
