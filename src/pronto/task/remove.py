@@ -17,7 +17,7 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
         section_key: Union[str, List[str]],
     ):
         """
-        Remove particular task report sections
+        Removes task particular report sections
         """
         wrong_keys = []
         task = await TaskFile.from_config(pronto_id)
@@ -53,7 +53,7 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
         subsection_key: Union[str, List[str]],
     ):
         """
-        Remove task report subsections in the given section
+        Removes task report section particular subsections
         """
         wrong_keys = []
         task = await TaskFile.from_config(pronto_id)

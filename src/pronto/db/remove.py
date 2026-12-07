@@ -18,7 +18,7 @@ async def register_remove_db_tool(mcp: FastMCP) -> None:
         column_name: str,
     ):
         """
-        remove/deletes the particular column of the stable
+        Remove the particular column of the table
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -47,42 +47,12 @@ async def register_remove_db_tool(mcp: FastMCP) -> None:
     async def remove_db_table_row(
         pronto_id: str,
         table_name: str,
-        primary_key_value: Any,
-    ):
-        """
-        remove particular row of the table with same primary_key column with provided value
-        """
-        db = await DBFile.from_config(pronto_id)
-        if isinstance(db, Error):
-            return db
-
-        table = await db.get_table(table_name=table_name)
-        if isinstance(table, Error):
-            return table
-
-        primary_key_column = await table.get_primary_key_column()
-        row_index_with_value = await table.find_row_index_with_value(column_name=primary_key_column.name, value=primary_key_value)
-        if isinstance(row_index_with_value, Error):
-            return row_index_with_value
-        
-        table.rows.pop(row_index_with_value)
-        await db.save()
-
-        return {
-            "status": "success",
-            "message": f"successfully removed row from table with primary_key column data with value:{primary_key_value}",
-        }
-
-    @mcp.tool()
-    async def remove_db_table_row(
-        pronto_id: str,
-        table_name: str,
         column_name: str,
         value: Any,
         all: Optional[bool] = False,
     ):
         """
-        remove particular row of the table with matching either first or all row column value with the provided value
+        Remove particular row of the table matching column value either only first finding or all rows
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):

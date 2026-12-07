@@ -19,7 +19,7 @@ async def register_add_db_tool(mcp: FastMCP) -> None:
         exist_row_value: Optional[Any]=None,
     ):
         """
-        add new column in the table
+        Add new column in the table
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -37,32 +37,6 @@ async def register_add_db_tool(mcp: FastMCP) -> None:
             "columns": table.columns
         }
 
-    # @mcp.tool()
-    # async def add_db_table_secondary_key(
-    #     pronto_id: str,
-    #     table_name: str,
-    #     column: SecondaryKey,
-    #     exist_row_value: Optional[Any]=None,
-    # ):
-    #     """
-    #     add new column in the table type secondary key type column
-    #     """
-    #     db = await DBFile.from_config(pronto_id)
-    #     if isinstance(db, Error):
-    #         return db
-
-    #     table = await db.add_column(table_name=table_name, column=column, exist_row_value=exist_row_value)
-    #     if isinstance(table, Error):
-    #         return table
-
-    #     await db.save()
-
-    #     return {
-    #         "status": "success",
-    #         "message": "added new column successfully",
-    #         "columns": table.columns
-    #     }
-
     @mcp.tool()
     async def add_db_table_row(
         pronto_id: str,
@@ -70,7 +44,8 @@ async def register_add_db_tool(mcp: FastMCP) -> None:
         items: List[Item],
     ):
         """
-        add new row in the table
+        Add new row in the table
+        No need to provide value for `pk` column as it will be automatically generated and added and will be overwrite even if provided
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):

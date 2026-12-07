@@ -15,7 +15,7 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
         pronto_id: str,
     ):
         """
-        read task plan
+        Returns the plan
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -31,7 +31,7 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
         pronto_id: str,
     ):
         """
-        get list of task todo with status
+        Returns the list of task todo with status
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -47,7 +47,7 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
         pronto_id: str,
     ):
         """
-        get full task report
+        Returns full task report
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -64,7 +64,7 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
         section_key: str,
     ):
         """
-        get particular task report section
+        Returns particular task report section
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -86,7 +86,7 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
         subsection_key: str,
     ):
         """
-        Update task report subsection in the given section
+        Returns task report section subsection
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):

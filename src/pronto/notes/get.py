@@ -16,7 +16,7 @@ async def register_get_notes_tool(mcp: FastMCP) -> None:
         note_key: str,
     ):
         """
-        Add single or multiple notes in your notes
+        Returns particular note w.r.t note_key
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):

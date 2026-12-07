@@ -5,7 +5,7 @@ Task class for operations and management
 import json
 import secrets
 import string
-from typing import Any, Dict, List, Optional, Literal, Union
+from typing import Any, Dict, List, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from settings import DB_DIR, EXT
 
@@ -46,20 +46,6 @@ class Error(BaseModel):
     status: str = "failed"
     message: Any
 
-class SecondaryKey(BaseModel):
-    """
-    secondary key config
-    """
-    name: str = Field(..., description="Name of this secondary key as a column name")
-    table_name: str = Field(
-        ...,
-        description=(
-            "Name of the other table to which have to establish relationship with, "
-            "will use the primary key value of this column as a secondary key"
-        )
-    )
-    on_delete: OnDelete = Field(default="cascade", description="On delete operation")
-
 class Column(BaseModel):
     """
     Column Definition
@@ -69,6 +55,7 @@ class Column(BaseModel):
     not_null: bool = Field(default=False, description="Whether NULL values are disallowed")
     unique: bool = Field(default=False, description="Should contain unique values")
     default_value: Optional[Any] = Field(default=None, description="Any default value to keep")
+    enum_values: Optional[List[Any]] = Field(default=None, description="List of options required if data_type was enum")
 
     @classmethod
     async def create_default_pk(cls):
@@ -88,7 +75,7 @@ class Column(BaseModel):
         validating model inner rules
         """
         if self.default_value is not None:
-            if not await _check_data_type(data_type=self.data_type, value=self.default_value):
+            if not await _check_data_type(data_type=self.data_type, value=self.default_value, enum_values=self.enum_values):
                 return Error(
                     message=(
                         f"default_value:{self.default_value} doesn't align with column:{self.name} "
@@ -96,12 +83,6 @@ class Column(BaseModel):
                     )
                 )
         return self
-
-class Row(BaseModel):
-    """
-    Table Row
-    """
-    item: List[Any] = Field(default_factory=list)
 
 class Item(BaseModel):
     """
@@ -117,13 +98,12 @@ class Table(BaseModel):
     model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
     table_key: str = Field(default_factory=lambda: _generate_unique_id("table"))
     name: str = Field(..., description="Name of the column")
-    columns: List[Union[Column, SecondaryKey]] = Field(
+    columns: List[Column] = Field(
         default_factory=list,
         description=(
-            "List of Column Definition or add Column as Secondary Key."
-            "- Secondary Key column as to relate with other table to make operations easy and powerful."
-            "You cannot make add or delete the default column that will be created automatically with name `pk`"
-            "where `pk` was the default sequential integer as value and index column and was the primary key"
+            "List of Column Definition"
+            "You cannot make add or delete the default column `pk` which will be created automatically"
+            "where `pk` was the default column with data_type as integer, sequential integer as value as index and default primary_key column of the table"
         )
     )
     primary_key: Optional[str] = Field(
@@ -134,7 +114,7 @@ class Table(BaseModel):
             "Highgly optimized to keep primary_key as 'pk' and will be recommended one and default"
         )
     )
-    rows: List[Row] = Field(default_factory=list)
+    rows: List[List[Any]] = Field(default_factory=list)
 
     async def add_pk_column_if_not_exist(self):
         """
@@ -143,7 +123,7 @@ class Table(BaseModel):
         pk_column = await Column.create_default_pk()
         if len(self.columns) == 0:
             self.columns.append(pk_column)
-        elif isinstance(self.columns[0], SecondaryKey) or self.columns[0] != pk_column:
+        if self.columns[0].name != "pk":
             self.columns = [pk_column] + self.columns
 
         idx = 1
@@ -207,7 +187,7 @@ class Table(BaseModel):
                 message="Neither of column_name and column_index was provided"
             )
         for idx, row in enumerate(self.rows):
-            if row.item[column_index] == value:
+            if row[column_index] == value:
                 return idx
         return Error(
             message=f"No such value:{value} exist in table:{self.name} and column:{self.columns[column_index]}"
@@ -222,7 +202,7 @@ class Table(BaseModel):
             return column_index
 
         data_type = self.columns[column_index].data_type
-        if not await _check_data_type(data_type=data_type, value=value):
+        if not await _check_data_type(data_type=data_type, value=value, enum_values=self.columns[column_index].enum_values):
             return Error(
                 message=(
                     f"column with name:{column_name} exist but the provided value:{value} type doesn't match"
@@ -236,9 +216,9 @@ class Table(BaseModel):
         """
         get the next/new pk value
         """
-        if len(self.columns) == 0 or isinstance(self.columns[0], SecondaryKey) or self.columns[0].name != "pk":
+        if len(self.columns) == 0 or self.columns[0].name != "pk":
             await self.add_pk_column_if_not_exist()
-        return self.rows[-1].item[0] + 1 if len(self.rows) != 0 else 1
+        return self.rows[-1][0] + 1 if len(self.rows) != 0 else 1
 
     async def get_total_null_values(self, column_name: str):
         """
@@ -253,7 +233,7 @@ class Table(BaseModel):
 
         total = 0
         for row in self.rows:
-            if row.item[column_index] is None:
+            if row[column_index] is None:
                 total += 1
         return total
 
@@ -266,10 +246,10 @@ class Table(BaseModel):
             if column.data_type == "enum":
                 data = {}
                 for row in self.rows:
-                    if row.item[idx] not in data:
-                        data[row.item[idx]] = 1
+                    if row[idx] not in data:
+                        data[row[idx]] = 1
                     else:
-                        data[row.item[idx]] += 1
+                        data[row[idx]] += 1
                 summary[column.name] = data
         return summary
                     
@@ -376,27 +356,6 @@ class DBFile(BaseModel):
                 return table
         return Error(message=f"No table with name:{table_name} exist")
 
-    async def _validate_secondary_value_type_and_exist(self, column:SecondaryKey, value: Any):
-        """
-        check secondary value data typea and exist
-        """
-        table = await self.get_table(table_name=column.table_name)
-        if isinstance(table, Error):
-            return table
-
-        primary_key_column = await table.get_primary_key_column()
-        data_type = primary_key_column.data_type
-        if not _check_data_type(data_type=data_type, value=value):
-            return Error(
-                message=f"data type error, value should be of type:{data_type} where given value:{value}"
-            )
-
-        exist = await table.find_row_index_with_value(value=value, column_name=primary_key_column.name)
-        if isinstance(exist, Error):
-            return exist
-
-        return True
-
     async def _validate_unique_value(self, table: Table, column: Column, value: Any):
         """
         check was value unique
@@ -416,13 +375,13 @@ class DBFile(BaseModel):
 
         column_index = await table.find_column_index(column_name=column.name)
         for row in table.rows:
-            if row.item[column_index] == value:
+            if row[column_index] == value:
                 return Error(
                     message=f"No duplicate values allowed for column:{column.name}, value provided {value} already exist"
                 )
         return True
 
-    async def validate_row(self, table_name: str, row: Row):
+    async def validate_row(self, table_name: str, row: List[Any]):
         """
         validate row as per columns config
         """
@@ -433,14 +392,9 @@ class DBFile(BaseModel):
 
         errors = []
         for idx, col in enumerate(table.columns):
-            value = row.item[idx]
+            value = row[idx]
 
-            if isinstance(col, SecondaryKey):
-                exist = await self._validate_secondary_value_type_and_exist(column=col, value=value)
-                if isinstance(exist, Error):
-                    errors.append(exist)
-
-            if not await _check_data_type(data_type=col.data_type, value=value):
+            if not await _check_data_type(data_type=col.data_type, value=value, enum_values=col.enum_values):
                 errors.append(Error(message=f"data_type error for column:{col.name}, provided value:{value} and correct data_type:{col.data_type}"))
 
             if col.not_null and value is None:
@@ -472,13 +426,13 @@ class DBFile(BaseModel):
 
         row = await self.validate_row(
             table_name=table_name,
-            row=Row(item=[row_dict.get(col.name) if row_dict.get(col.name) is not None else col.default_value for col in table.columns])
+            row=[row_dict.get(col.name) if row_dict.get(col.name) is not None else col.default_value for col in table.columns]
         )
-        if isinstance(row, Row):
+        if isinstance(row, List[Any]):
             table.rows.append(row)
         return row
 
-    async def add_column(self, table_name: str, column: Union[Column, SecondaryKey], exist_row_value: Optional[Any]=None):
+    async def add_column(self, table_name: str, column: Column, exist_row_value: Optional[Any]=None):
         """
         add new column
         """
@@ -492,7 +446,7 @@ class DBFile(BaseModel):
                 message="provided column with same name already exist"
             )
 
-        if isinstance(column, Column) and not await _check_data_type(data_type=column.data_type, value=exist_row_value):
+        if isinstance(column, Column) and not await _check_data_type(data_type=column.data_type, value=exist_row_value, enum_values=column.enum_values):
             return Error(
                 message=(
                     f"provided exist_row_value:{exist_row_value} type doesn't match with the column data_type:{column.data_type}"
@@ -502,7 +456,7 @@ class DBFile(BaseModel):
         if isinstance(column, Column):
             table.columns.append(column)
             for row in table.rows:
-                row.item.append(exist_row_value)
+                row.append(exist_row_value)
             return table
 
         sec_table = await self.get_table(table_name=column.table_name)
@@ -511,7 +465,7 @@ class DBFile(BaseModel):
 
         sec_table_pk_index = await sec_table.get_primary_key_index()
         sec_table_pk_column = sec_table.columns[sec_table_pk_index]
-        if not await _check_data_type(data_type=sec_table.columns[sec_table_pk_index].data_type, value=exist_row_value):
+        if not await _check_data_type(data_type=sec_table.columns[sec_table_pk_index].data_type, value=exist_row_value, enum_values=sec_table.columns[sec_table_pk_index].enum_values):
             return Error(
                 message=(
                     f"provided exist_row_value:{exist_row_value} type doesn't match with the related"
@@ -522,7 +476,7 @@ class DBFile(BaseModel):
 
         exist = False
         for row in sec_table.rows:
-            if row.item[sec_table_pk_index] == exist_row_value:
+            if row[sec_table_pk_index] == exist_row_value:
                 exist = True
                 break
 
@@ -541,5 +495,5 @@ class DBFile(BaseModel):
         table = self.tables[table_index]
         table.columns.append(column)
         for row in table.rows:
-            row.item.append(exist_row_value)
+            row.append(exist_row_value)
         return table

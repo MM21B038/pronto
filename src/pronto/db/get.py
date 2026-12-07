@@ -5,14 +5,14 @@ get_* MCP tools for db operations.
 from typing import Any, List, Optional, Union
 from pydantic import BaseModel, Field
 from fastmcp import FastMCP
-from .db import DBFile, Error, Row
+from .db import DBFile, Error
 
 class Filter(BaseModel):
     column_name: str = Field(..., description="Name of the column on which you have to apply this filter")
     values_in: Union[Any, List[Any]] = Field(..., description="single value or list of value you are serching for")
 
-async def _filter_rows(column_index: int, rows: List[Row], values_in: List[Any]):
-    return [row.item for row in rows if row.item[column_index] in values_in]
+async def _filter_rows(column_index: int, rows: List[List[Any]], values_in: List[Any]):
+    return [row for row in rows if row[column_index] in values_in]
 
 async def register_get_db_tool(mcp: FastMCP) -> None:
     """
@@ -24,8 +24,7 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
         pronto_id: str,
     ):
         """
-        returns the all tables name associated with the pronto_id
-        with relationships between table if any
+        Returns name of all tables
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -42,7 +41,11 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
         table_name: str,
     ):
         """
-        Returns table infor the columns definition and the data summanry it contains
+        Returns table info including:
+        - columns definition
+        - total no of rows
+        - null counts for each column
+        - data distribution of each enum data type columns
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -66,14 +69,14 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
         }
 
     @mcp.tool
-    async def get_db_table_rows_with_filter(
+    async def get_db_table_rows(
         pronto_id: str,
         table_name: str,
         head: Optional[bool] = True,
         limit: Optional[int] = 20
     ):
         """
-        Return top n or last n rows of the table
+        Returns top n or last n rows of the table
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -87,7 +90,7 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
         filtered_rows = rows[:max(1, min(50, limit))] if head else rows[-1*max(1, min(50, limit)):]
         return {
             "status": "success",
-            "rows": [row.item for row in filtered_rows],
+            "rows": filtered_rows,
         }
 
     @mcp.tool
@@ -131,5 +134,5 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
         filtered_rows = filtered_rows[:max(1, min(50, limit))] if head else filtered_rows[-1*max(1, min(50, limit)):]
         return {
             "status": "success",
-            "rows": [row.item for row in filtered_rows] or "No matching rows with the provided filtes",
+            "rows": filtered_rows or "No matching rows with the provided filtes",
         }

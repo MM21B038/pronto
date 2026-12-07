@@ -4,7 +4,7 @@ update_* MCP tools for db operations.
 
 from typing import Any, List, Optional
 from fastmcp import FastMCP
-from .db import DBFile, Error, Row, Item, DataType
+from .db import DBFile, Error, Item, DataType
 
 async def register_update_db_tool(mcp: FastMCP) -> None:
     """
@@ -20,10 +20,11 @@ async def register_update_db_tool(mcp: FastMCP) -> None:
         update_data_type: Optional[DataType] = None,
         update_not_null: Optional[bool] = None,
         update_unique: Optional[bool] = None,
-        update_default_value: Optional[Any] = None
+        update_default_value: Optional[Any] = None,
+        update_enum_values: Optional[List[Any]] = None,
     ):
         """
-        update db table column
+        Update db table column
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -42,6 +43,7 @@ async def register_update_db_tool(mcp: FastMCP) -> None:
         column.not_null = update_not_null if update_not_null is not None else column.not_null
         column.unique = update_unique if update_unique is not None else column.unique
         column.default_value = update_default_value if update_default_value is not None else column.default_value
+        column.enum_values = update_enum_values if update_enum_values is not None else column.enum_values
 
         await db.save()
 
@@ -58,7 +60,7 @@ async def register_update_db_tool(mcp: FastMCP) -> None:
         items: List[Item],
     ):
         """
-        update db table row
+        Update db table row
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -85,7 +87,7 @@ async def register_update_db_tool(mcp: FastMCP) -> None:
         row_dict["pk"] = row[0]
         updated_row = await db.validate_row(
             table_name=table_name,
-            row=Row(item=[row_dict.get(col.name) if row_dict.get(col.name) is not None else row[idx] for idx, col in enumerate(table.columns)])
+            row=[row_dict.get(col.name) if row_dict.get(col.name) is not None else row[idx] for idx, col in enumerate(table.columns)]
         )
         if isinstance(updated_row, Error):
             return updated_row

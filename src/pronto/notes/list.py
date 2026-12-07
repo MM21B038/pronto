@@ -19,7 +19,7 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
         only_titles: Optional[bool] = False,
     ):
         """
-        List notes using page_no to access and limit as total no of note to keep per page as a filter.
+        Returns the list of note using page_no to access and limit as total no of note to keep per page as a filter.
         If used only_title: true then page_no and limit will be discarded and will return all notes title with respective note_key.
         """
         notes = await NotesFile.from_config(pronto_id)

@@ -17,7 +17,7 @@ async def register_add_notes_tool(mcp: FastMCP) -> None:
         note: Union[Note, List[Note]],
     ):
         """
-        Add single or multiple notes in your notes
+        Add single or multiple notes at a time
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):

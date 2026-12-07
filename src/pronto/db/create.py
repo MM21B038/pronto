@@ -16,7 +16,7 @@ async def register_create_db_tool(mcp: FastMCP) -> None:
         table_name: str,
     ):
         """
-        create/add new table in the db
+        Create new table in the db
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):

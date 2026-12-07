@@ -16,7 +16,7 @@ async def register_delete_db_tool(mcp: FastMCP) -> None:
         table_name: str,
     ):
         """
-        delete table
+        Delete table
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):

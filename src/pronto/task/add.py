@@ -90,7 +90,7 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         section: Section
     ):
         """
-        Add task report section
+        Add new task report section
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
@@ -112,7 +112,7 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
         subsection: SubSection
     ):
         """
-        Add task report subsection in the given section
+        Add new task report section subsection
         """
         task = await TaskFile.from_config(pronto_id)
         if isinstance(task, Error):
