@@ -8,7 +8,9 @@ import string
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from fastmcp.types import Textarea
-from settings import NOTES_DIR, EXT
+from src.pronto.bm25_search import BM25Search
+from settings import NOTES_DIR, BM25_DIR, EXT
+
 
 def _hide_internal_fields(schema: Dict[str, Any]) -> None:
     schema.get("properties", {}).pop("note_key", None)
@@ -120,3 +122,27 @@ class NotesFile(BaseModel):
                 "associated with correct `pronto_id`."
             )
         )
+
+    async def index_save(self):
+        """
+        index notes and save at the destination
+        """
+        if len(self.notes) == 0:
+            return Error(message="there are no notes right now to index and save")
+
+        try:
+            documents = [
+                {
+                    "text": note.title + " " + note.content,
+                    "metadata": note.model_dump(mode="json")
+                }
+                for note in self.notes
+            ]
+
+            bm25_dir = BM25_DIR / self.pronto_id
+            bm25_dir.mkdir(parents=True, exist_ok=True)
+            bm25 = BM25Search(destination=bm25_dir)
+            bm25.index_save(documents)
+            return True
+        except Exception as e:
+            return Error(message=str(e))
