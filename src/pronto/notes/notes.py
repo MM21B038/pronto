@@ -3,19 +3,23 @@ Notes class for operations and management
 """
 
 import json
+import re
+import shutil
 import secrets
 import string
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fastmcp.types import Textarea
-from src.pronto.bm25_search import BM25Search
+from ..bm25_search import BM25Search
+from ..storage import write_json
+from ..custom_type import NoteId, ProntoId
 from settings import NOTES_DIR, BM25_DIR, EXT
 
 
 def _hide_internal_fields(schema: Dict[str, Any]) -> None:
     schema.get("properties", {}).pop("note_key", None)
 
-def _generate_unique_id():
+def _generate_unique_id() -> NoteId:
     """
     Generate a unique ID for a task with `pronto_` as prefix.
     """
@@ -34,7 +38,7 @@ class Note(BaseModel):
     Notes Note
     """
     model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
-    note_key: str = Field(default_factory=_generate_unique_id)
+    note_key: NoteId = Field(default_factory=_generate_unique_id)
     title: str
     content: Textarea
 
@@ -42,14 +46,17 @@ class NotesFile(BaseModel):
     """
     Notes File
     """
-    pronto_id: str
-    title: str
-    description: str
-    tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for pronto")
-    notes: Optional[List[Note]] = Field(default_factory=list, description="List of note")
+    model_config = ConfigDict(extra="allow")
+    pronto_id: ProntoId
+    notes: List[Note] = Field(default_factory=list)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def normalize_notes(cls, value):
+        return [] if value is None else value
 
     @classmethod
-    async def from_file(cls, pronto_id: str):
+    async def from_file(cls, pronto_id: ProntoId):
         """
         Load the task from the corresponding JSON file.
         """
@@ -60,33 +67,28 @@ class NotesFile(BaseModel):
     @classmethod
     async def init(
         cls,
-        pronto_id: str,
-        title: str,
-        description: str,
-        tags: Optional[List[str]] = None
+        pronto_id: ProntoId,
     ):
         """
         init file
         """
-        (NOTES_DIR / (pronto_id + EXT)).touch(exist_ok=True)
-        await cls(
-            pronto_id=pronto_id,
-            title=title,
-            description=description,
-            tags=tags or [],
-        ).save()
+        path = NOTES_DIR / (pronto_id + EXT)
+        write_json(path, cls(pronto_id=pronto_id).model_dump_json(indent=4), create=True)
 
     @classmethod
-    async def unlink(cls, pronto_id: str):
+    async def unlink(cls, pronto_id: ProntoId):
         """
         unlink task file
         """
         path = NOTES_DIR / (pronto_id + EXT)
         if path.exists():
             path.unlink()
+        index = BM25_DIR / pronto_id
+        if index.is_dir():
+            shutil.rmtree(index)
 
     @classmethod
-    async def from_config(cls, pronto_id):
+    async def from_config(cls, pronto_id: ProntoId):
         """
         Loading from config
         """
@@ -106,9 +108,22 @@ class NotesFile(BaseModel):
         """
         Save the task to the corresponding JSON file.
         """
-        (NOTES_DIR / (self.pronto_id + EXT)).write_text(self.model_dump_json(indent=4), encoding="utf-8")
+        indexed = await self.index_save()
+        if isinstance(indexed, Error):
+            return indexed
+        try:
+            write_json(NOTES_DIR / (self.pronto_id + EXT), self.model_dump_json(indent=4))
+        except OSError:
+            # A later search can rebuild from the last committed notes file.
+            self.clear_index()
+            raise
 
-    async def find_note_index(self, note_key: str):
+    def clear_index(self):
+        path = BM25_DIR / self.pronto_id
+        if path.is_dir():
+            shutil.rmtree(path)
+
+    async def find_note_index(self, note_key: NoteId):
         """
         find section index using section_key
         """
@@ -127,10 +142,11 @@ class NotesFile(BaseModel):
         """
         index notes and save at the destination
         """
-        if len(self.notes) == 0:
-            return Error(message="there are no notes right now to index and save")
-
         try:
+            if not any(re.search(r"\w", note.title + note.content) for note in self.notes):
+                self.clear_index()
+                return True
+
             documents = [
                 {
                     "text": note.title + " " + note.content,
@@ -145,4 +161,5 @@ class NotesFile(BaseModel):
             bm25.index_save(documents)
             return True
         except Exception as e:
+            self.clear_index()
             return Error(message=str(e))

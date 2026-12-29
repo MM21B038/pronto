@@ -24,6 +24,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pronto", "settings.py"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"settings.toml" = "settings.toml"
+
 [tool.pylint.main]
 load-plugins = ["pylint_pydantic"]
 

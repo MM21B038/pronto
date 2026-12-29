@@ -35,6 +35,7 @@ class BM25Search:
         return bm25s.tokenize(
             texts,
             stopwords=None,
+            token_pattern=r"(?u)\b\w+\b",
             show_progress=False
         )
 
@@ -168,6 +169,9 @@ class BM25Search:
             return []
 
         query_tokens = self.tokenize([query])
+
+        if not query_tokens.vocab:
+            return []
 
         results, scores = self.retriever.retrieve(
             query_tokens,

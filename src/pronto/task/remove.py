@@ -4,6 +4,7 @@ remove_* MCP tools for task operations.
 
 from typing import List, Union
 from fastmcp import FastMCP
+from ..custom_type import ProntoId, SectionId, SubSectionId, TaskId
 from .task import TaskFile, Error
 
 async def register_remove_task_tool(mcp: FastMCP) -> None:
@@ -13,14 +14,17 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def remove_task_report_section(
-        pronto_id: str,
-        section_key: Union[str, List[str]],
+        pronto_id: ProntoId,
+        task_id: TaskId,
+        section_key: Union[SectionId, List[SectionId]],
     ):
         """
-        Removes task particular report sections
+        Delete one or more report sections by section_key, including their subsections. Returns the
+        updated report. Missing keys produce partial_success and matching sections are still
+        removed.
         """
         wrong_keys = []
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -48,15 +52,18 @@ async def register_remove_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def remove_task_report_section_subsection(
-        pronto_id: str,
-        section_key: str,
-        subsection_key: Union[str, List[str]],
+        pronto_id: ProntoId,
+        task_id: TaskId,
+        section_key: SectionId,
+        subsection_key: Union[SubSectionId, List[SubSectionId]],
     ):
         """
-        Removes task report section particular subsections
+        Delete one or more subsections from the section identified by section_key. Returns the
+        updated parent section. Missing subsection keys produce partial_success and matching
+        subsections are still removed.
         """
         wrong_keys = []
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 

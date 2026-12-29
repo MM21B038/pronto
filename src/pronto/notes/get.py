@@ -3,6 +3,7 @@ get_* MCP tools for notes operations.
 """
 
 from fastmcp import FastMCP
+from ..custom_type import NoteId, ProntoId
 from .notes import NotesFile, Error
 
 async def register_get_notes_tool(mcp: FastMCP) -> None:
@@ -12,11 +13,12 @@ async def register_get_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_note(
-        pronto_id: str,
-        note_key: str,
+        pronto_id: ProntoId,
+        note_key: NoteId,
     ):
         """
-        Returns single note associated with the provided note_key
+        Read a workspace note by note_key. Use a key returned by add_note or list_or_search_notes.
+        The note field contains its key, title, and content.
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):

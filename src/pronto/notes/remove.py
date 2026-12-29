@@ -3,8 +3,7 @@ remove_* MCP tools for notes operations.
 """
 
 from fastmcp import FastMCP
-from settings import BM25_DIR
-from src.pronto.bm25_search import BM25Search
+from ..custom_type import NoteId, ProntoId
 from .notes import NotesFile, Error
 
 async def register_remove_notes_tool(mcp: FastMCP) -> None:
@@ -14,11 +13,12 @@ async def register_remove_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def remove_note(
-        pronto_id: str,
-        note_key: str,
+        pronto_id: ProntoId,
+        note_key: NoteId,
     ):
         """
-        Remove particular note w.r.t note_key
+        Delete the workspace note identified by note_key and update the search index. Returns the
+        deleted note in the note field.
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):
@@ -29,10 +29,9 @@ async def register_remove_notes_tool(mcp: FastMCP) -> None:
             return note_index
 
         note = notes.notes.pop(note_index)
-        index_save = await notes.index_save()
-        if isinstance(index_save, Error):
-            return Error
-        await notes.save()
+        saved = await notes.save()
+        if isinstance(saved, Error):
+            return saved
 
         return {
             "status": "success",

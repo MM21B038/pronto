@@ -4,6 +4,7 @@ add_* MCP tools for notes operations.
 
 from typing import List, Union
 from fastmcp import FastMCP
+from ..custom_type import ProntoId
 from .notes import NotesFile, Note, Error
 
 async def register_add_notes_tool(mcp: FastMCP) -> None:
@@ -13,11 +14,13 @@ async def register_add_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_note(
-        pronto_id: str,
+        pronto_id: ProntoId,
         note: Union[Note, List[Note]],
     ):
         """
-        Add single or multiple notes at a time
+        Append one note or a list of notes to the workspace. Supply a title and content for each.
+        Returns notes_added with a note_key for each saved note, ready for retrieval, editing, or
+        deletion.
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):
@@ -26,10 +29,9 @@ async def register_add_notes_tool(mcp: FastMCP) -> None:
         if isinstance(note, Note):
             note = [note]
         notes.notes.extend(note)
-        index_save = await notes.index_save()
-        if isinstance(index_save, Error):
-            return Error
-        await notes.save()
+        saved = await notes.save()
+        if isinstance(saved, Error):
+            return saved
 
         return {
             "status": "success",

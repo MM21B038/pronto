@@ -2,9 +2,10 @@
 add_* MCP tools for task operations.
 """
 
-from typing import List, Union
+from typing import List
 from fastmcp import FastMCP
 from fastmcp.types import Textarea
+from ..custom_type import ProntoId, SectionId, TaskId
 from .task import TaskFile, Todo, Report, Section, SubSection, Error
 
 async def register_add_task_tool(mcp: FastMCP) -> None:
@@ -14,14 +15,14 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_or_replace_task_plan(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
         plan: Textarea,
     ):
         """
-        Add/Replace task plan.
-        Write a full plan, logic, scenario, conditions, for the job you have to do to get clear cut idea.
+        Set the task's full plan text. Returns plan and, when replacing an existing plan, old_plan.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
         
@@ -43,14 +44,16 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_or_replace_task_todo(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
         todo: List[Todo],
     ):
         """
-        Add/Replace todos.
-        Where initial default status of each todo was pending, you can keep the status as you wanted.
+        Replace the task's entire todo list. Supply each item's value and optionally its status,
+        which defaults to pending. An empty list clears all todos. The returned todo list includes
+        each todo_key for update_task_todo_status.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -65,13 +68,16 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_or_replace_task_report(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
         report: Report,
     ):
         """
-        Add/Replace full task report
+        Replace the entire task report, including its sections and subsections. Returns the saved
+        report with its section and subsection keys. Use update_task_report for a title,
+        description, or conclusion edit.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -86,13 +92,15 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_task_report_section(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
         section: Section
     ):
         """
-        Add new task report section
+        Append a section to the task report. Supply its title and content, plus any initial
+        subsections. The returned report includes the new section_key for later reads and edits.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -107,14 +115,16 @@ async def register_add_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def add_task_report_section_subsection(
-        pronto_id: str,
-        section_key: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
+        section_key: SectionId,
         subsection: SubSection
     ):
         """
-        Add new task report section subsection
+        Append a subsection with a title and content to the section identified by section_key.
+        Returns the parent section with the new subsection_key.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 

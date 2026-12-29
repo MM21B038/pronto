@@ -5,8 +5,7 @@ update_* MCP tools for notes operations.
 from typing import Optional
 from fastmcp import FastMCP
 from fastmcp.types import Textarea
-from settings import BM25_DIR
-from src.pronto.bm25_search import BM25Search
+from ..custom_type import NoteId, ProntoId
 from .notes import NotesFile, Error
 
 async def register_update_notes_tool(mcp: FastMCP) -> None:
@@ -16,15 +15,14 @@ async def register_update_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def update_note(
-        pronto_id: str,
-        note_key: str,
+        pronto_id: ProntoId,
+        note_key: NoteId,
         title: Optional[str] = None,
         content: Optional[Textarea] = None,
     ):
         """
-        Update not title or content or both
-        for any of the fields, if not provided, the existing value will be kept.
-        so, provide only the fields you want to update.
+        Edit the title, content, or both for the workspace note identified by note_key. Returns the
+        saved note and updates the search index.
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):
@@ -36,10 +34,9 @@ async def register_update_notes_tool(mcp: FastMCP) -> None:
 
         notes.notes[note_index].title = title if title is not None else notes.notes[note_index].title
         notes.notes[note_index].content = content if content is not None else notes.notes[note_index].content
-        index_save = await notes.index_save()
-        if isinstance(index_save, Error):
-            return Error
-        await notes.save()
+        saved = await notes.save()
+        if isinstance(saved, Error):
+            return saved
 
         return {
             "status": "success",

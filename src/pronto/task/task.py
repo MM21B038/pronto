@@ -5,19 +5,23 @@ Task class for operations and management
 import json
 import secrets
 import string
+import shutil
 from typing import Any, Dict, List, Optional, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fastmcp.types import Textarea
+from ..storage import write_json
+from ..custom_type import ProntoId, SectionId, SubSectionId, TaskId, TodoId
 from settings import TASK_DIR, EXT
 
 TodoStatus = Literal["pending", "in_progress", "completed"]
-IdType = Literal["section", "subsection", "todo"]
+IdType = Literal["section", "subsection", "todo", "task"]
 
 def _hide_internal_fields(schema: Dict[str, Any]) -> None:
+    schema.get("properties", {}).pop("todo_key", None)
     schema.get("properties", {}).pop("section_key", None)
     schema.get("properties", {}).pop("subsection_key", None)
 
-def _generate_unique_id(idtype: IdType = "todo"):
+def _generate_unique_id(idtype: IdType = "todo") -> TaskId | TodoId | SectionId | SubSectionId:
     """
     Generate a unique ID for a task with `pronto_` as prefix.
     """
@@ -35,7 +39,8 @@ class Todo(BaseModel):
     """
     Todo class for task todos.
     """
-    todo_key: str = Field(default_factory=_generate_unique_id)
+    model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
+    todo_key: TodoId = Field(default_factory=lambda: _generate_unique_id("todo"))
     value: str = Field(..., description="Value of the todo")
     status: TodoStatus = Field(default="pending", description="Status of the todo")
 
@@ -44,7 +49,7 @@ class SubSection(BaseModel):
     SubSection class for task subsections.
     """
     model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
-    subsection_key: str = Field(default_factory=lambda: _generate_unique_id("subsection"))
+    subsection_key: SubSectionId = Field(default_factory=lambda: _generate_unique_id("subsection"))
     title: str = Field(..., description="Title of the subsection")
     content: Textarea = Field(..., description="Content of the subsection")
 
@@ -53,12 +58,17 @@ class Section(BaseModel):
     Section class for task sections.
     """
     model_config = ConfigDict(json_schema_extra=_hide_internal_fields)
-    section_key: str = Field(default_factory=lambda: _generate_unique_id("section"))
+    section_key: SectionId = Field(default_factory=lambda: _generate_unique_id("section"))
     title: str = Field(..., description="Title of the section")
     content: Textarea = Field(..., description="Content of the section")
     subsections: Optional[List[SubSection]] = Field(default_factory=list, description="List of subsections in the section")
 
-    async def find_subsection_index(self, subsection_key: str):
+    @field_validator("subsections", mode="before")
+    @classmethod
+    def normalize_subsections(cls, value):
+        return [] if value is None else value
+
+    async def find_subsection_index(self, subsection_key: SubSectionId):
         """
         find section index using section_key
         """
@@ -81,7 +91,12 @@ class Report(BaseModel):
     sections: Optional[List[Section]] = Field(default_factory=list, description="List of sections in the report")
     conclusion: Optional[Textarea] = Field(default=None, description="Conclusion of the report")
 
-    async def find_section_index(self, section_key: str):
+    @field_validator("sections", mode="before")
+    @classmethod
+    def normalize_sections(cls, value):
+        return [] if value is None else value
+
+    async def find_section_index(self, section_key: SectionId):
         """
         find section index using section_key
         """
@@ -100,7 +115,8 @@ class TaskFile(BaseModel):
     """
     Task File
     """
-    pronto_id: str
+    pronto_id: ProntoId
+    task_id: TaskId
     title: str
     description: str
     tags: Optional[List[str]] = Field(default_factory=list, description="List of tags for pronto")
@@ -108,10 +124,20 @@ class TaskFile(BaseModel):
     todo: Optional[List[Todo]] = Field(default_factory=list, description="List of todos for the task")
     report: Optional[Report] = Field(default_factory=Report, description="Report for the task")
 
+    @field_validator("todo", mode="before")
+    @classmethod
+    def normalize_todo(cls, value):
+        return [] if value is None else value
+
+    @field_validator("report", mode="before")
+    @classmethod
+    def normalize_report(cls, value):
+        return Report() if value is None else value
+
     @classmethod
     async def init(
         cls,
-        pronto_id: str,
+        pronto_id: ProntoId,
         title: str,
         description: str,
         tags: Optional[List[str]] = None
@@ -119,35 +145,60 @@ class TaskFile(BaseModel):
         """
         init file
         """
-        (TASK_DIR / (pronto_id + EXT)).touch(exist_ok=True)
-        await cls(
-            pronto_id=pronto_id,
-            title=title,
-            description=description,
-            tags=tags or [],
-        ).save()
+        workspace = TASK_DIR / pronto_id
+        if workspace.is_file() and workspace.stat().st_size == 0:
+            # Earlier versions initialized workspaces with an empty marker file.
+            workspace.unlink()
+            workspace.mkdir()
+        if not workspace.is_dir() and (TASK_DIR / (pronto_id + EXT)).is_file():
+            workspace.mkdir()
+        if not workspace.is_dir():
+            return Error(message=f"Workspace {pronto_id} does not exist")
+
+        while True:
+            task = cls(
+                pronto_id=pronto_id,
+                task_id=_generate_unique_id(idtype="task"),
+                title=title,
+                description=description,
+                tags=tags or [],
+            )
+            try:
+                write_json(workspace / (task.task_id + EXT), task.model_dump_json(indent=4), create=True)
+            except FileExistsError:
+                continue
+            return task
+
 
     @classmethod
-    async def unlink(cls, pronto_id: str):
+    async def unlink(
+        cls,
+        pronto_id: ProntoId,
+        task_id: TaskId,
+    ):
         """
         unlink task file
         """
-        path = TASK_DIR / (pronto_id + EXT)
+        path = TASK_DIR / pronto_id / (task_id + EXT)
         if path.exists():
             path.unlink()
 
     @classmethod
-    async def from_config(cls, pronto_id):
+    async def from_config(
+        cls,
+        pronto_id: ProntoId,
+        task_id: TaskId,
+    ):
         """
         Loading from config
         """
-        if (TASK_DIR / (pronto_id + EXT)).exists():
-            with open(TASK_DIR / (pronto_id + EXT), "r", encoding="utf-8") as f:
+        if (TASK_DIR / pronto_id / (task_id + EXT)).exists():
+            with open(TASK_DIR / pronto_id / (task_id + EXT), "r", encoding="utf-8") as f:
                 data = json.load(f)
                 return cls(**data)
         return Error(
             message=(
-                f"`{pronto_id}` pronto_id does not exist,"
+                f"`{pronto_id}` pronto_id either not exist, or `{task_id}` task_id was provided wrong"
                 "please recheck and provide correct id"
                 "or init_pronto first If not."
             )
@@ -157,4 +208,34 @@ class TaskFile(BaseModel):
         """
         Save the task to the corresponding JSON file.
         """
-        (TASK_DIR / (self.pronto_id + EXT)).write_text(self.model_dump_json(indent=4), encoding="utf-8")
+        write_json(TASK_DIR / self.pronto_id / (self.task_id + EXT), self.model_dump_json(indent=4))
+
+class Task(BaseModel):
+    pronto_id: ProntoId
+
+    @classmethod
+    async def init(
+        cls,
+        pronto_id: ProntoId,
+    ):
+        """
+        init file
+        """
+        if (TASK_DIR / (pronto_id + EXT)).exists():
+            raise FileExistsError(pronto_id)
+        (TASK_DIR / pronto_id).mkdir()
+
+    @classmethod
+    async def unlink(cls, pronto_id: ProntoId):
+        """
+        unlink task file
+        """
+        path = TASK_DIR / pronto_id
+        legacy_file = TASK_DIR / (pronto_id + EXT)
+        if not path.exists() and not legacy_file.exists():
+            return Error(message=f"Workspace {pronto_id} does not exist")
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+        legacy_file.unlink(missing_ok=True)

@@ -4,8 +4,9 @@ list_* MCP tools for notes operations.
 
 from typing import Optional
 from fastmcp import FastMCP
+from ..custom_type import ProntoId
 from settings import BM25_DIR
-from src.pronto.bm25_search import BM25Search
+from ..bm25_search import BM25Search
 from .notes import NotesFile, Error
 
 async def register_list_notes_tool(mcp: FastMCP) -> None:
@@ -15,25 +16,37 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def list_or_search_notes(
-        pronto_id: str,
+        pronto_id: ProntoId,
         page_no: Optional[int] = None,
         limit: Optional[int] = 10,
         only_titles: Optional[bool] = False,
         query: Optional[str] = None,
     ):
         """
-        Returns the list of notes.
-        There are three options:
-        1. page_no and limit: returns all notes in that page_no and as per the limit of no of note per page.
-        2. only_title: returns all notes title and associated note_key in the notes.
-        3. query and limit: returns top n (limit) notes relevant to the query using BM25 as a backend for lexical similarity.
+        Browse workspace notes, look up their keys, or search their text.
+
+        With only_titles=true, data contains all titles and note keys. This mode takes precedence
+        over query and pagination.
+
+        With query, notes contains up to limit positive-scoring BM25 matches ranked by relevance. An
+        unmatched query or empty collection returns an empty notes list.
+
+        Otherwise, browse by page_no (starting at 1) and limit (default 10). Returns notes,
+        total_pages, and total_notes. Browsing or listing titles in an empty collection returns
+        failed.
         """
         notes = await NotesFile.from_config(pronto_id)
         if isinstance(notes, Error):
             return notes
 
         notes_len = len(notes.notes)
-        if len(notes_len) == 0:
+        limit = 10 if limit is None else limit
+        if limit < 1 or (page_no is not None and page_no < 1):
+            return Error(message="Page number and limit must be positive")
+
+        if notes_len == 0:
+            if query is not None and not only_titles:
+                return {"status": "success", "notes": []}
             return Error(message="Notes is empty")
 
         if only_titles:
@@ -50,17 +63,22 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
 
         if query is not None:
             bm25_dir = BM25_DIR / pronto_id
-            bm25_dir.mkdir(parents=True, exist_ok=True)
+            if not bm25_dir.is_dir():
+                indexed = await notes.index_save()
+                if isinstance(indexed, Error):
+                    return indexed
+                if not bm25_dir.is_dir():
+                    return {"status": "success", "notes": []}
             bm25 = BM25Search(destination=bm25_dir)
             bm25.load()
             results = bm25.query(query=query, top_k=min(limit, notes_len))
             return {
                 "status": "success",
-                "notes": [r.get("metadata", "text") for r in results],
+                "notes": [hit["metadata"] for hit in results if hit["score"] > 0],
             }
 
         total_pages = notes_len // limit if notes_len % limit == 0 else notes_len // limit + 1
-        page_no = min(page_no, total_pages)
+        page_no = min(page_no or 1, total_pages)
 
         return {
             "status": "success",

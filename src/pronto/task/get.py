@@ -5,6 +5,7 @@ get_* MCP tools for task operations.
 from typing import Optional
 from pydantic import BaseModel, Field
 from fastmcp import FastMCP
+from ..custom_type import ProntoId, SectionId, SubSectionId, TaskId
 from .task import TaskFile, Error, TodoStatus
 
 class Filter(BaseModel):
@@ -17,12 +18,13 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_task_plan(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
     ):
         """
-        Returns the plan
+        Read the task's current plan. The plan field is null until a plan has been saved.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -33,13 +35,15 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_task_todo(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
         filter: Optional[Filter] = None,
     ):
         """
-        Returns the list of task todo with status or you can use optional filter to get all todo with specific status
+        List the task's todos, including each item's todo_key, value, and status. Supply
+        filter.status to select one status. The todo list is empty when no items match.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -50,12 +54,14 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_task_report(
-        pronto_id: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
     ):
         """
-        Returns full task report
+        Read the full task report, including its sections and subsections. Use the returned
+        section_key and subsection_key values to read or edit individual entries.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
 
@@ -66,13 +72,15 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_task_report_section(
-        pronto_id: str,
-        section_key: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
+        section_key: SectionId,
     ):
         """
-        Returns particular task report section
+        Read one section of the task report by section_key. Returns the section with its title,
+        content, and subsections.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
         
@@ -87,14 +95,16 @@ async def register_get_task_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_task_report_section_subsection(
-        pronto_id: str,
-        section_key: str,
-        subsection_key: str,
+        pronto_id: ProntoId,
+        task_id: TaskId,
+        section_key: SectionId,
+        subsection_key: SubSectionId,
     ):
         """
-        Returns task report section subsection
+        Read one subsection from the task report. Supply the parent section_key and the
+        subsection_key from that section. Returns the matching subsection.
         """
-        task = await TaskFile.from_config(pronto_id)
+        task = await TaskFile.from_config(pronto_id=pronto_id, task_id=task_id)
         if isinstance(task, Error):
             return task
         

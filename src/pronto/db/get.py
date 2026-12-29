@@ -5,14 +5,12 @@ get_* MCP tools for db operations.
 from typing import Any, List, Optional, Union
 from pydantic import BaseModel, Field
 from fastmcp import FastMCP
-from .db import DBFile, Error
+from ..custom_type import ProntoId
+from .db import DBFile, Error, values_equal
 
 class Filter(BaseModel):
     column_name: str = Field(..., description="Name of the column on which you have to apply this filter")
     values_in: Union[Any, List[Any]] = Field(..., description="single value or list of value you are serching for")
-
-async def _filter_rows(column_index: int, rows: List[List[Any]], values_in: List[Any]):
-    return [row for row in rows if row[column_index] in values_in]
 
 async def register_get_db_tool(mcp: FastMCP) -> None:
     """
@@ -21,10 +19,11 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_db_tables(
-        pronto_id: str,
+        pronto_id: ProntoId,
     ):
         """
-        Returns name of all tables
+        List the names of all database tables in the workspace. Use a name from tables with
+        get_db_table_info or the row and column tools.
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -37,15 +36,13 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def get_db_table_info(
-        pronto_id: str,
+        pronto_id: ProntoId,
         table_name: str,
     ):
         """
-        Returns table info including:
-        - columns definition
-        - total no of rows
-        - null counts for each column
-        - data distribution of each enum data type columns
+        Inspect a named table's column definitions in row order, total row count, null counts by
+        column, and value counts for enum columns. Use columns to interpret the positional values
+        returned by row queries.
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -70,23 +67,26 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
 
     @mcp.tool
     async def get_db_table_rows(
-        pronto_id: str,
+        pronto_id: ProntoId,
         table_name: str,
         head: Optional[bool] = True,
         limit: Optional[int] = 20
     ):
         """
-        Returns top n or last n rows of the table
+        Read the first rows in a table, or the last rows with head=false. The default limit is 20
+        and the effective limit is 1 to 50. Returns rows in stored order with values in column
+        order.
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
             return db
 
         table = await db.get_table(table_name=table_name)
-        if isinstance(table):
+        if isinstance(table, Error):
             return table
 
         rows = table.rows
+        limit = 20 if limit is None else limit
         filtered_rows = rows[:max(1, min(50, limit))] if head else rows[-1*max(1, min(50, limit)):]
         return {
             "status": "success",
@@ -95,44 +95,54 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
 
     @mcp.tool
     async def get_db_table_rows_with_filter(
-        pronto_id: str,
+        pronto_id: ProntoId,
         table_name: str,
         filters: List[Filter],
         head: Optional[bool] = True,
         limit: Optional[int] = 20
     ):
         """
-        returns all rows of the table whose column value exact matches in the provided list of values in values_in
-        for multiple filter provided it will return the rows matches all provided filter
+        Find rows that satisfy every filter. For each column_name, values_in accepts a single value
+        or a list of alternatives. Values must match the column type. An empty filter list selects
+        all rows before the limit is applied.
+
+        Returns the first matches by default or the last with head=false, in stored order. The
+        default limit is 20 and the effective limit is 1 to 50. A valid query with no matches
+        returns an empty rows list.
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
             return db
 
         table = await db.get_table(table_name=table_name)
-        if isinstance(table):
+        if isinstance(table, Error):
             return table
 
-        errors = []
-        filtered_rows = []
-        for idx, filter in enumerate(filters):
-            column_index = await table.find_column_index(column_name=filter.column_name)
+        criteria = []
+        for condition in filters:
+            column_index = await table.find_column_index(condition.column_name)
             if isinstance(column_index, Error):
-                errors.append(column_index)
-                continue
+                return column_index
+            column = table.columns[column_index]
+            values = condition.values_in
+            if not isinstance(values, list):
+                values = [values]
+            for value in values:
+                error = await column.validate_comparison_value(value)
+                if error is not None:
+                    return error
+            criteria.append((column_index, values))
 
-            values_in = filter.values_in
-            if not isinstance(values_in, List):
-                values_in = [values_in]
+        filtered_rows = table.rows
+        for column_index, values in criteria:
+            filtered_rows = [
+                row for row in filtered_rows
+                if any(values_equal(row[column_index], value) for value in values)
+            ]
 
-            filtered_rows = await _filter_rows(
-                column_index=column_index,
-                rows=filtered_rows if idx != 0 else table.rows,
-                values_in=values_in
-            )
-
+        limit = 20 if limit is None else limit
         filtered_rows = filtered_rows[:max(1, min(50, limit))] if head else filtered_rows[-1*max(1, min(50, limit)):]
         return {
             "status": "success",
-            "rows": filtered_rows or "No matching rows with the provided filtes",
+            "rows": filtered_rows,
         }
