@@ -31,6 +31,30 @@ def insert_rows_from_worker(directory, pronto_id, count):
         return asyncio.run(insert_rows())
 
 
+def edit_workspace_from_worker(root, scope, task_id, worker_id):
+    """Append to the same report and notes collection from independent MCP servers."""
+    async def edit():
+        server = FastMCP("writer")
+        await task_mcp(server)
+        await notes_mcp(server)
+        async with Client(server) as client:
+            for number in range(5):
+                title = f"Worker {worker_id} entry {number}"
+                entry = {"title": title, "content": "concurrency check"}
+                report = await client.call_tool("edit_task_report", {
+                    **scope, "task_id": task_id, "edit": {"op": "append", "section": entry},
+                })
+                note = await client.call_tool("add_note", {**scope, "note": entry})
+                assert report.data["status"] == note.data["status"] == "success"
+
+    with (
+        patch("src.pronto.task.task.TASK_DIR", root / "TASK_DIR"),
+        patch("src.pronto.notes.notes.NOTES_DIR", root / "NOTES_DIR"),
+        patch("src.pronto.notes.notes.BM25_DIR", root / "BM25_DIR"),
+    ):
+        asyncio.run(edit())
+
+
 class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -67,7 +91,11 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         await self.call("unlink_pronto")
         self.assertFalse(any(path.is_file() for path in self.root.rglob("*")))
         await self.call("unlink_pronto", expected="failed")
-        self.assertEqual(self.called, {tool.name for tool in await self.client.list_tools()})
+        names = {tool.name for tool in await self.client.list_tools()}
+        self.assertEqual(len(names), 28)
+        self.assertEqual({name for name in names if "report" in name},
+                         {"get_task_report", "add_or_replace_task_report", "edit_task_report"})
+        self.assertEqual(self.called, names)
 
     async def test_legacy_marker_and_null_sections(self):
         marker = self.root / "TASK_DIR" / self.workspace["pronto_id"]
@@ -76,7 +104,9 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         task = await self.call("create_new_task", title="Marker", description="")
         ref = {"task_id": task["task_id"]}
         await self.call("add_or_replace_task_report", **ref, report={"sections": None})
-        await self.call("add_task_report_section", **ref, section={"title": "A", "content": "", "subsections": None})
+        await self.call("edit_task_report", **ref, edit={
+            "op": "append", "section": {"title": "A", "content": "", "subsections": None},
+        })
         self.assertTrue(marker.is_dir())
 
     async def test_search_short_notes_and_recover_after_index_error(self):
@@ -148,8 +178,12 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         for value in (1, True, 0, False, None):
             await self.call("add_db_table_row", **ref, items=[{"column_name": "choice", "value": value}])
 
+        summary = (await self.call("get_db_table_info", **ref))["enum_columns_summary"]
+        self.assertEqual(json.dumps(summary["choice"]),
+                         json.dumps([{"value": v, "count": 1} for v in (1, True, 0, False, None)]))
+
         async def filtered_pks(column, values, expected="success"):
-            result = await self.call("get_db_table_rows_with_filter", **ref, expected=expected,
+            result = await self.call("get_db_table_rows", **ref, expected=expected,
                                      filters=[{"column_name": column, "values_in": values}])
             return [row[0] for row in result.get("rows", [])]
 
@@ -167,6 +201,62 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         remaining = (await self.call("get_db_table_rows", **ref))["rows"]
         self.assertEqual([row[0] for row in remaining], [1, 3, 5])
 
+    async def test_paged_rows(self):
+        ref = {"table_name": "pages"}
+        await self.call("create_db_table", **ref)
+        await self.call("add_db_table_column", **ref, column={"name": "active", "data_type": "bool"})
+        for pk in range(1, 110):
+            await self.call("add_db_table_row", **ref, items=[{"column_name": "active", "value": bool(pk % 2)}])
+        for head in (True, False):
+            for filters in ([], [{"column_name": "active", "values_in": True}]):
+                with self.subTest(head=head, filters=filters):
+                    pages = []
+                    cursor = None
+                    while True:
+                        page = await self.call("get_db_table_rows", **ref, head=head, filters=filters,
+                                               limit=50, cursor=cursor)
+                        self.assertLessEqual(len(page["rows"]), 50)
+                        pages.append([row[0] for row in page["rows"]])
+                        cursor = page["next_cursor"]
+                        if cursor is None:
+                            break
+                        self.assertLess(len(pages), 4)
+                    if not head:
+                        pages.reverse()
+                    self.assertEqual([pk for page in pages for pk in page],
+                                     list(range(1, 110, 2 if filters else 1)))
+        page = await self.call("get_db_table_rows", **ref, limit=1)
+        await self.call("remove_db_table_row", **ref, column_name="pk", value=page["next_cursor"])
+        await self.call("get_db_table_rows", **ref, cursor=page["next_cursor"], expected="failed")
+
+    async def test_task_discovery_is_scoped_to_workspace(self):
+        other = (await self.client.call_tool("init_pronto", {})).data["pronto_id"]
+        await self.call("create_new_task", pronto_id=other, title="Private to other workspace", description="")
+        for title in ("First task", "Second task"):
+            await self.call("create_new_task", title=title, description="")
+        tasks = (await self.call("list_tasks"))["tasks"]
+        self.assertEqual(sorted(task["title"] for task in tasks), ["First task", "Second task"])
+        for summary in tasks:
+            self.assertEqual(set(summary), {"task_id", "title", "tags"})
+            self.assertEqual((await self.call("get_task_todo", task_id=summary["task_id"]))["todo"], [])
+        await self.call("unlink_pronto", pronto_id=other)
+        await self.call("list_tasks", pronto_id=other, expected="failed")
+
+    async def test_concurrent_task_and_note_edits(self):
+        task_id = (await self.call("create_new_task", title="Shared", description=""))["task_id"]
+        loop = asyncio.get_running_loop()
+        with ProcessPoolExecutor(max_workers=3, mp_context=get_context("spawn")) as pool:
+            await asyncio.gather(*[
+                loop.run_in_executor(pool, edit_workspace_from_worker, self.root, self.workspace, task_id, worker)
+                for worker in range(3)
+            ])
+        expected = sorted(f"Worker {worker} entry {n}" for worker in range(3) for n in range(5))
+        report = await self.call("get_task_report", task_id=task_id)
+        self.assertEqual(sorted(section["title"] for section in report["report"]["sections"]), expected)
+        for params in ({}, {"query": "concurrency"}):
+            results = await self.call("list_or_search_notes", limit=20, **params)
+            self.assertEqual(sorted(note["title"] for note in results["notes"]), expected)
+
     async def test_workspace_collision_and_failed_initialization(self):
         existing = self.workspace["pronto_id"]
         fresh = "pronto_0042_aB1234"
@@ -180,7 +270,10 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(list((self.root / "DB_DIR").iterdir())), 2)
 
     async def check_tasks(self):
-        task = await self.call("create_new_task", title="First", description="Test")
+        self.assertEqual((await self.call("list_tasks"))["tasks"], [])
+        task = await self.call("create_new_task", title="First", description="Test", tags=["audit"])
+        self.assertEqual((await self.call("list_tasks"))["tasks"], [
+            {"task_id": task["task_id"], "title": "First", "tags": ["audit"]}])
         ref = {"task_id": task["task_id"]}
         await self.call("add_or_replace_task_plan", **ref, plan="Build")
         self.assertEqual((await self.call("get_task_plan", **ref))["plan"], "Build")
@@ -188,22 +281,53 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         await self.call("update_task_todo_status", **ref, todo_key=todos["todo"][0]["todo_key"], status="completed")
         self.assertEqual(len((await self.call("get_task_todo", **ref, filter={"status": "completed"}))["todo"]), 1)
         await self.call("add_or_replace_task_report", **ref, report={"title": "Draft"})
-        await self.call("update_task_report", **ref, conclusion="Done")
+        async def edit(op, **fields):
+            return await self.call("edit_task_report", **ref, edit={"op": op, **fields})
+
+        await edit("update", conclusion="Done")
         self.assertEqual((await self.call("get_task_report", **ref))["report"]["title"], "Draft")
-        section = {"title": "Results", "content": "Initial"}
-        report = await self.call("add_task_report_section", **ref, section=section)
-        ref["section_key"] = report["report"]["sections"][0]["section_key"]
-        await self.call("update_task_report_section", **ref, title="Updated")
-        self.assertEqual((await self.call("get_task_report_section", **ref))["section"]["title"], "Updated")
-        result = await self.call("add_task_report_section_subsection", **ref, subsection=section)
-        key = result["section"]["subsections"][0]["subsection_key"]
-        await self.call("update_task_report_section_subsection", **ref, subsection_key=key, content="Complete")
-        sub = await self.call("get_task_report_section_subsection", **ref, subsection_key=key)
+        content = {"title": "Results", "content": "Initial"}
+        added = await edit("append", section=content)
+        section = {"section_key": added["section"]["section_key"]}
+        await edit("update", **section, title="Updated")
+        self.assertEqual((await self.call("get_task_report", **ref, **section))["section"]["title"], "Updated")
+        added = await edit("append", **section, subsection=content)
+        key = added["subsection"]["subsection_key"]
+        await edit("update", **section, subsection_key=key, content="Complete")
+        sub = await self.call("get_task_report", **ref, **section, subsection_key=key)
         self.assertEqual(sub["subsection"]["content"], "Complete")
-        await self.call("remove_task_report_section_subsection", **ref, subsection_key=[key])
-        await self.call("remove_task_report_section", **ref)
-        report = await self.call("get_task_report", task_id=ref["task_id"])
+        self.assertEqual(sub["subsection"]["title"], "Results")
+        missing = "subsection_ABC123" if key != "subsection_ABC123" else "subsection_DEF456"
+        removed = await self.call("edit_task_report", **ref, expected="partial_success", edit={
+            "op": "remove", **section, "subsection_key": [key, missing],
+        })
+        self.assertIn(missing, removed["message"])
+        self.assertEqual(removed["section"]["subsections"], [])
+        await edit("remove", section_key=[section["section_key"]])
+        report = await self.call("get_task_report", **ref)
         self.assertEqual(report["report"]["sections"], [])
+
+    async def test_invalid_report_targets_preserve_saved_report(self):
+        task = await self.call("create_new_task", title="Checks", description="")
+        ref = {"task_id": task["task_id"]}
+        saved = await self.call("add_or_replace_task_report", **ref, report={
+            "title": "Original", "sections": [{"title": "A", "content": "Unchanged"}],
+        })
+        section_key = saved["report"]["sections"][0]["section_key"]
+        for invalid in (
+            {"op": "append", "subsection": {"title": "Child", "content": ""}},
+            {"op": "update", "subsection_key": "subsection_ABC123", "title": "Orphan"},
+            {"op": "update", "section_key": section_key, "conclusion": "Wrong field"},
+            {"op": "remove", "subsection_key": "subsection_ABC123"},
+        ):
+            result = await self.client.call_tool("edit_task_report", self.workspace | ref | {"edit": invalid},
+                                                 raise_on_error=False)
+            self.assertTrue(result.is_error, invalid)
+        await self.call("get_task_report", **ref, subsection_key="subsection_ABC123", expected="failed")
+        await self.call("edit_task_report", **ref, expected="failed", edit={
+            "op": "update", "section_key": section_key, "subsection_key": "subsection_ABC123", "title": "Missing",
+        })
+        self.assertEqual((await self.call("get_task_report", **ref))["report"], saved["report"])
 
     async def check_notes(self):
         note = {"title": "Habitat", "content": "Wetland biodiversity"}
@@ -236,7 +360,7 @@ class ProntoToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info["total_no_of_rows"], 3)
         await self.call("update_db_table_column", **ref, column_name="units", update_unique=True, expected="failed")
         await self.call("update_db_table_row", **ref, primary_key_column_row_value=1, items=[{"column_name": "units", "value": 4}])
-        rows = await self.call("get_db_table_rows_with_filter", **ref, filters=[{"column_name": "units", "values_in": 4}])
+        rows = await self.call("get_db_table_rows", **ref, filters=[{"column_name": "units", "values_in": 4}])
         self.assertEqual(rows["rows"], [[1, 4, True]])
         await self.call("remove_db_table_column", **ref, column_name="active")
         await self.call("remove_db_table_row", **ref, column_name="units", value=2, all=True)

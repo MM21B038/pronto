@@ -2,10 +2,11 @@
 Task class for operations and management
 """
 
-import json
 import secrets
 import string
 import shutil
+from contextlib import asynccontextmanager
+from filelock import AsyncSoftFileLock
 from typing import Any, Dict, List, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fastmcp.types import Textarea
@@ -134,6 +135,16 @@ class TaskFile(BaseModel):
     def normalize_report(cls, value):
         return Report() if value is None else value
 
+    @staticmethod
+    def _write_lock(pronto_id: ProntoId, task_id: TaskId):
+        return AsyncSoftFileLock(TASK_DIR / f"{pronto_id}.{task_id}.lock")
+
+    @classmethod
+    @asynccontextmanager
+    async def for_update(cls, pronto_id: ProntoId, task_id: TaskId):
+        async with cls._write_lock(pronto_id, task_id):
+            yield await cls.from_config(pronto_id, task_id)
+
     @classmethod
     async def init(
         cls,
@@ -145,29 +156,30 @@ class TaskFile(BaseModel):
         """
         init file
         """
-        workspace = TASK_DIR / pronto_id
-        if workspace.is_file() and workspace.stat().st_size == 0:
-            # Earlier versions initialized workspaces with an empty marker file.
-            workspace.unlink()
-            workspace.mkdir()
-        if not workspace.is_dir() and (TASK_DIR / (pronto_id + EXT)).is_file():
-            workspace.mkdir()
-        if not workspace.is_dir():
-            return Error(message=f"Workspace {pronto_id} does not exist")
+        async with Task.workspace_lock(pronto_id):
+            workspace = TASK_DIR / pronto_id
+            if workspace.is_file() and workspace.stat().st_size == 0:
+                # Earlier versions initialized workspaces with an empty marker file.
+                workspace.unlink()
+                workspace.mkdir()
+            if not workspace.is_dir() and (TASK_DIR / (pronto_id + EXT)).is_file():
+                workspace.mkdir()
+            if not workspace.is_dir():
+                return Error(message=f"Workspace {pronto_id} does not exist")
 
-        while True:
-            task = cls(
-                pronto_id=pronto_id,
-                task_id=_generate_unique_id(idtype="task"),
-                title=title,
-                description=description,
-                tags=tags or [],
-            )
-            try:
-                write_json(workspace / (task.task_id + EXT), task.model_dump_json(indent=4), create=True)
-            except FileExistsError:
-                continue
-            return task
+            while True:
+                task = cls(
+                    pronto_id=pronto_id,
+                    task_id=_generate_unique_id(idtype="task"),
+                    title=title,
+                    description=description,
+                    tags=tags or [],
+                )
+                try:
+                    write_json(workspace / (task.task_id + EXT), task.model_dump_json(indent=4), create=True)
+                except FileExistsError:
+                    continue
+                return task
 
 
     @classmethod
@@ -180,8 +192,8 @@ class TaskFile(BaseModel):
         unlink task file
         """
         path = TASK_DIR / pronto_id / (task_id + EXT)
-        if path.exists():
-            path.unlink()
+        async with cls._write_lock(pronto_id, task_id):
+            path.unlink(missing_ok=True)
 
     @classmethod
     async def from_config(
@@ -192,17 +204,11 @@ class TaskFile(BaseModel):
         """
         Loading from config
         """
-        if (TASK_DIR / pronto_id / (task_id + EXT)).exists():
-            with open(TASK_DIR / pronto_id / (task_id + EXT), "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return cls(**data)
-        return Error(
-            message=(
-                f"`{pronto_id}` pronto_id either not exist, or `{task_id}` task_id was provided wrong"
-                "please recheck and provide correct id"
-                "or init_pronto first If not."
-            )
-        )
+        path = TASK_DIR / pronto_id / (task_id + EXT)
+        try:
+            return cls.model_validate_json(path.read_bytes())
+        except (FileNotFoundError, NotADirectoryError):
+            return Error(message=f"Task {task_id} does not exist in workspace {pronto_id}")
 
     async def save(self):
         """
@@ -213,6 +219,26 @@ class TaskFile(BaseModel):
 class Task(BaseModel):
     pronto_id: ProntoId
 
+    @staticmethod
+    def workspace_lock(pronto_id: ProntoId):
+        return AsyncSoftFileLock(TASK_DIR / f"{pronto_id}.lock")
+
+    @classmethod
+    async def list_tasks(cls, pronto_id: ProntoId):
+        async with cls.workspace_lock(pronto_id):
+            workspace = TASK_DIR / pronto_id
+            if not workspace.is_dir():
+                if workspace.is_file() or (TASK_DIR / (pronto_id + EXT)).is_file():
+                    return {"status": "success", "tasks": []}
+                return Error(message=f"Workspace {pronto_id} does not exist")
+            tasks = []
+            for path in sorted(workspace.glob(f"task_*{EXT}")):
+                task = await TaskFile.from_config(pronto_id, path.stem)
+                if isinstance(task, Error):
+                    return task
+                tasks.append({"task_id": task.task_id, "title": task.title, "tags": task.tags or []})
+            return {"status": "success", "tasks": tasks}
+
     @classmethod
     async def init(
         cls,
@@ -221,21 +247,25 @@ class Task(BaseModel):
         """
         init file
         """
-        if (TASK_DIR / (pronto_id + EXT)).exists():
-            raise FileExistsError(pronto_id)
-        (TASK_DIR / pronto_id).mkdir()
+        async with cls.workspace_lock(pronto_id):
+            if (TASK_DIR / (pronto_id + EXT)).exists():
+                raise FileExistsError(pronto_id)
+            (TASK_DIR / pronto_id).mkdir()
 
     @classmethod
     async def unlink(cls, pronto_id: ProntoId):
         """
         unlink task file
         """
-        path = TASK_DIR / pronto_id
-        legacy_file = TASK_DIR / (pronto_id + EXT)
-        if not path.exists() and not legacy_file.exists():
-            return Error(message=f"Workspace {pronto_id} does not exist")
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
-        legacy_file.unlink(missing_ok=True)
+        async with cls.workspace_lock(pronto_id):
+            path = TASK_DIR / pronto_id
+            legacy_file = TASK_DIR / (pronto_id + EXT)
+            if not path.exists() and not legacy_file.exists():
+                return Error(message=f"Workspace {pronto_id} does not exist")
+            if path.is_dir():
+                for task_file in path.glob(f"task_*{EXT}"):
+                    await TaskFile.unlink(pronto_id, task_file.stem)
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+            legacy_file.unlink(missing_ok=True)

@@ -5,6 +5,7 @@ Task class for operations and management
 import json
 import secrets
 import string
+from collections import Counter
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Literal
 from filelock import AsyncSoftFileLock
@@ -234,13 +235,10 @@ class Table(BaseModel):
         summary = {}
         for idx, column in enumerate(self.columns):
             if column.data_type == "enum":
-                data = {}
-                for row in self.rows:
-                    if row[idx] not in data:
-                        data[row[idx]] = 1
-                    else:
-                        data[row[idx]] += 1
-                summary[column.name] = data
+                counts = Counter((type(row[idx]), row[idx]) for row in self.rows)
+                summary[column.name] = [
+                    {"value": value, "count": count} for (_, value), count in counts.items()
+                ]
         return summary
                     
 

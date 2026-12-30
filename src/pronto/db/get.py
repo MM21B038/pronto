@@ -2,7 +2,8 @@
 get_* MCP tools for db operations.
 """
 
-from typing import Any, List, Optional, Union
+from itertools import islice
+from typing import Annotated, Any, List, Optional, Union
 from pydantic import BaseModel, Field
 from fastmcp import FastMCP
 from ..custom_type import ProntoId
@@ -41,7 +42,7 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
     ):
         """
         Inspect a named table's column definitions in row order, total row count, null counts by
-        column, and value counts for enum columns. Use columns to interpret the positional values
+        column, and typed value/count records for each enum column. Use columns to interpret the positional values
         returned by row queries.
         """
         db = await DBFile.from_config(pronto_id)
@@ -65,50 +66,20 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
             "enum_columns_summary": await table.get_enum_data_type_column_data_summary(),
         }
 
-    @mcp.tool
+    @mcp.tool()
     async def get_db_table_rows(
         pronto_id: ProntoId,
         table_name: str,
         head: Optional[bool] = True,
-        limit: Optional[int] = 20
+        limit: Optional[int] = 20,
+        filters: list[Filter] | None = None,
+        cursor: Annotated[int, Field(strict=True, ge=1)] | None = None,
     ):
-        """
-        Read the first rows in a table, or the last rows with head=false. The default limit is 20
-        and the effective limit is 1 to 50. Returns rows in stored order with values in column
-        order.
-        """
-        db = await DBFile.from_config(pronto_id)
-        if isinstance(db, Error):
-            return db
-
-        table = await db.get_table(table_name=table_name)
-        if isinstance(table, Error):
-            return table
-
-        rows = table.rows
-        limit = 20 if limit is None else limit
-        filtered_rows = rows[:max(1, min(50, limit))] if head else rows[-1*max(1, min(50, limit)):]
-        return {
-            "status": "success",
-            "rows": filtered_rows,
-        }
-
-    @mcp.tool
-    async def get_db_table_rows_with_filter(
-        pronto_id: ProntoId,
-        table_name: str,
-        filters: List[Filter],
-        head: Optional[bool] = True,
-        limit: Optional[int] = 20
-    ):
-        """
-        Find rows that satisfy every filter. For each column_name, values_in accepts a single value
-        or a list of alternatives. Values must match the column type. An empty filter list selects
-        all rows before the limit is applied.
-
-        Returns the first matches by default or the last with head=false, in stored order. The
-        default limit is 20 and the effective limit is 1 to 50. A valid query with no matches
-        returns an empty rows list.
+        """Read a page of rows in stored order, optionally matching every filter.
+        Each values_in accepts one typed value or a list of alternatives. Pages contain up
+        to 50 rows (default 20). Start at the front or pass head=false to start at the end.
+        Pass next_cursor as cursor with the same table, filters, and direction to continue.
+        A null next_cursor marks the end. Restart if the cursor row has since been deleted.
         """
         db = await DBFile.from_config(pronto_id)
         if isinstance(db, Error):
@@ -119,7 +90,7 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
             return table
 
         criteria = []
-        for condition in filters:
+        for condition in filters or []:
             column_index = await table.find_column_index(condition.column_name)
             if isinstance(column_index, Error):
                 return column_index
@@ -133,16 +104,21 @@ async def register_get_db_tool(mcp: FastMCP) -> None:
                     return error
             criteria.append((column_index, values))
 
-        filtered_rows = table.rows
-        for column_index, values in criteria:
-            filtered_rows = [
-                row for row in filtered_rows
-                if any(values_equal(row[column_index], value) for value in values)
-            ]
+        rows = iter(table.rows) if head else reversed(table.rows)
+        if cursor is not None:
+            for row in rows:
+                if values_equal(row[0], cursor):
+                    break
+            else:
+                return Error(message="Cursor row is missing from this table. Restart pagination.")
 
-        limit = 20 if limit is None else limit
-        filtered_rows = filtered_rows[:max(1, min(50, limit))] if head else filtered_rows[-1*max(1, min(50, limit)):]
-        return {
-            "status": "success",
-            "rows": filtered_rows,
-        }
+        matches = (
+            row for row in rows
+            if all(any(values_equal(row[index], value) for value in values) for index, values in criteria)
+        )
+        page_size = max(1, min(50, 20 if limit is None else limit))
+        page = list(islice(matches, page_size))
+        next_cursor = page[-1][0] if next(matches, None) is not None else None
+        if not head:
+            page.reverse()
+        return {"status": "success", "rows": page, "next_cursor": next_cursor}

@@ -35,54 +35,54 @@ async def register_list_notes_tool(mcp: FastMCP) -> None:
         total_pages, and total_notes. Browsing or listing titles in an empty collection returns
         failed.
         """
-        notes = await NotesFile.from_config(pronto_id)
-        if isinstance(notes, Error):
-            return notes
+        async with NotesFile.locked(pronto_id) as notes:
+            if isinstance(notes, Error):
+                return notes
 
-        notes_len = len(notes.notes)
-        limit = 10 if limit is None else limit
-        if limit < 1 or (page_no is not None and page_no < 1):
-            return Error(message="Page number and limit must be positive")
+            notes_len = len(notes.notes)
+            limit = 10 if limit is None else limit
+            if limit < 1 or (page_no is not None and page_no < 1):
+                return Error(message="Page number and limit must be positive")
 
-        if notes_len == 0:
-            if query is not None and not only_titles:
-                return {"status": "success", "notes": []}
-            return Error(message="Notes is empty")
-
-        if only_titles:
-            return {
-                "status": "success",
-                "data": [
-                    {
-                        "note_key": n.note_key,
-                        "title": n.title,
-                    }
-                    for n in notes.notes
-                ]
-            }
-
-        if query is not None:
-            bm25_dir = BM25_DIR / pronto_id
-            if not bm25_dir.is_dir():
-                indexed = await notes.index_save()
-                if isinstance(indexed, Error):
-                    return indexed
-                if not bm25_dir.is_dir():
+            if notes_len == 0:
+                if query is not None and not only_titles:
                     return {"status": "success", "notes": []}
-            bm25 = BM25Search(destination=bm25_dir)
-            bm25.load()
-            results = bm25.query(query=query, top_k=min(limit, notes_len))
+                return Error(message="Notes is empty")
+
+            if only_titles:
+                return {
+                    "status": "success",
+                    "data": [
+                        {
+                            "note_key": n.note_key,
+                            "title": n.title,
+                        }
+                        for n in notes.notes
+                    ]
+                }
+
+            if query is not None:
+                bm25_dir = BM25_DIR / pronto_id
+                if not bm25_dir.is_dir():
+                    indexed = await notes.index_save()
+                    if isinstance(indexed, Error):
+                        return indexed
+                    if not bm25_dir.is_dir():
+                        return {"status": "success", "notes": []}
+                bm25 = BM25Search(destination=bm25_dir)
+                bm25.load()
+                results = bm25.query(query=query, top_k=min(limit, notes_len))
+                return {
+                    "status": "success",
+                    "notes": [hit["metadata"] for hit in results if hit["score"] > 0],
+                }
+
+            total_pages = notes_len // limit if notes_len % limit == 0 else notes_len // limit + 1
+            page_no = min(page_no or 1, total_pages)
+
             return {
                 "status": "success",
-                "notes": [hit["metadata"] for hit in results if hit["score"] > 0],
+                "notes": notes.notes[limit*(page_no-1):limit*page_no],
+                "total_pages": total_pages,
+                "total_notes": notes_len,
             }
-
-        total_pages = notes_len // limit if notes_len % limit == 0 else notes_len // limit + 1
-        page_no = min(page_no or 1, total_pages)
-
-        return {
-            "status": "success",
-            "notes": notes.notes[limit*(page_no-1):limit*page_no],
-            "total_pages": total_pages,
-            "total_notes": notes_len,
-        }

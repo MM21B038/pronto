@@ -22,19 +22,19 @@ async def register_add_notes_tool(mcp: FastMCP) -> None:
         Returns notes_added with a note_key for each saved note, ready for retrieval, editing, or
         deletion.
         """
-        notes = await NotesFile.from_config(pronto_id)
-        if isinstance(notes, Error):
-            return notes
+        async with NotesFile.locked(pronto_id) as notes:
+            if isinstance(notes, Error):
+                return notes
 
-        if isinstance(note, Note):
-            note = [note]
-        notes.notes.extend(note)
-        saved = await notes.save()
-        if isinstance(saved, Error):
-            return saved
+            if isinstance(note, Note):
+                note = [note]
+            notes.notes.extend(note)
+            saved = await notes.save()
+            if isinstance(saved, Error):
+                return saved
 
-        return {
-            "status": "success",
-            "message": "all provided note was successfully added in notes",
-            "notes_added": note,
-        }
+            return {
+                "status": "success",
+                "message": "all provided note was successfully added in notes",
+                "notes_added": note,
+            }

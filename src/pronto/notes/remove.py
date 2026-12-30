@@ -20,21 +20,21 @@ async def register_remove_notes_tool(mcp: FastMCP) -> None:
         Delete the workspace note identified by note_key and update the search index. Returns the
         deleted note in the note field.
         """
-        notes = await NotesFile.from_config(pronto_id)
-        if isinstance(notes, Error):
-            return notes
+        async with NotesFile.locked(pronto_id) as notes:
+            if isinstance(notes, Error):
+                return notes
 
-        note_index = await notes.find_note_index(note_key=note_key)
-        if isinstance(note_index, Error):
-            return note_index
+            note_index = await notes.find_note_index(note_key=note_key)
+            if isinstance(note_index, Error):
+                return note_index
 
-        note = notes.notes.pop(note_index)
-        saved = await notes.save()
-        if isinstance(saved, Error):
-            return saved
+            note = notes.notes.pop(note_index)
+            saved = await notes.save()
+            if isinstance(saved, Error):
+                return saved
 
-        return {
-            "status": "success",
-            "message": "deleted note successfully",
-            "note": note,
-        }
+            return {
+                "status": "success",
+                "message": "deleted note successfully",
+                "note": note,
+            }

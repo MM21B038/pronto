@@ -7,6 +7,8 @@ import re
 import shutil
 import secrets
 import string
+from contextlib import asynccontextmanager
+from filelock import AsyncSoftFileLock
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fastmcp.types import Textarea
@@ -55,6 +57,16 @@ class NotesFile(BaseModel):
     def normalize_notes(cls, value):
         return [] if value is None else value
 
+    @staticmethod
+    def _workspace_lock(pronto_id: ProntoId):
+        return AsyncSoftFileLock(NOTES_DIR / f"{pronto_id}.lock")
+
+    @classmethod
+    @asynccontextmanager
+    async def locked(cls, pronto_id: ProntoId):
+        async with cls._workspace_lock(pronto_id):
+            yield await cls.from_config(pronto_id)
+
     @classmethod
     async def from_file(cls, pronto_id: ProntoId):
         """
@@ -72,20 +84,22 @@ class NotesFile(BaseModel):
         """
         init file
         """
-        path = NOTES_DIR / (pronto_id + EXT)
-        write_json(path, cls(pronto_id=pronto_id).model_dump_json(indent=4), create=True)
+        async with cls._workspace_lock(pronto_id):
+            path = NOTES_DIR / (pronto_id + EXT)
+            write_json(path, cls(pronto_id=pronto_id).model_dump_json(indent=4), create=True)
 
     @classmethod
     async def unlink(cls, pronto_id: ProntoId):
         """
         unlink task file
         """
-        path = NOTES_DIR / (pronto_id + EXT)
-        if path.exists():
-            path.unlink()
-        index = BM25_DIR / pronto_id
-        if index.is_dir():
-            shutil.rmtree(index)
+        async with cls._workspace_lock(pronto_id):
+            path = NOTES_DIR / (pronto_id + EXT)
+            if path.exists():
+                path.unlink()
+            index = BM25_DIR / pronto_id
+            if index.is_dir():
+                shutil.rmtree(index)
 
     @classmethod
     async def from_config(cls, pronto_id: ProntoId):

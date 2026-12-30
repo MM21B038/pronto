@@ -12,17 +12,20 @@ from .db import db_mcp
 WORKSPACE_INSTRUCTIONS = """Use init_pronto to create a workspace, or reuse an existing pronto_id to continue work.
 Tasks, notes, and database tables share that workspace and can be used independently.
 
-For task tracking, call create_new_task and keep its task_id with the pronto_id.
-Set a plan, track todos, or write a report as needed. Use the keys returned with todos,
-sections, and subsections for targeted edits. The add_or_replace tools replace the whole
-plan, todo list, or report respectively.
+For task tracking, create a task with create_new_task or find its task_id with list_tasks.
+Use the task_id together with its pronto_id.
+Set a plan, track todos, or write a report as needed. The add_or_replace tools replace the
+whole plan, todo list, or report respectively. Use get_task_report for the full report or
+supply section and subsection keys for a targeted read. Use edit_task_report to append,
+update, or remove report entries. Keep the keys returned for subsequent calls.
 
 For searchable notes, call add_note and keep the returned note_key for reads and edits.
 Use list_or_search_notes to browse notes, find keys by title, or search their text.
 
 For structured records, call create_db_table, add columns, then insert rows. Use table_name
 to address the table. Keep each row's integer pk for later updates or removal.
-Use get_db_table_info to interpret row values in column order.
+Use get_db_table_info to interpret row values in column order. Read or filter pages with
+get_db_table_rows. Supply next_cursor as cursor to continue until next_cursor is null.
 
 Check the status field after each call. For partial_success, inspect message for missing
 keys before retrying. Use unlink_pronto only to permanently delete the entire workspace."""
